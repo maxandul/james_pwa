@@ -115,3 +115,16 @@ Mengeneditoren, Checkout, Bestellung und Zahlung sind nicht freigegeben.
 Vor jeder Aktion werden aktuelle Zuordnung und Vorhaben erneut geprüft.
 CART_READY bleibt eine Agentenmeldung; die unabhängige Kontrolle desselben
 Kontowarenkorbs durch den Nutzer steht nach dem Test noch an.
+
+## Neustart nach fehlgeschlagener Kontoprüfung
+
+In der Testvorschau kann der Haushaltseigentümer einen Versuch mit
+`ACCOUNT_NOT_VERIFIED` und null protokollierten Klicks ausdrücklich erneut starten.
+Der POST benötigt CSRF, Zustimmung, Planversion und eine neue UUID. Der bisherige
+Fehlversuch wird verworfen, sein Ergebnis bleibt gespeichert. Ein neues Vorhaben
+übernimmt ausschliesslich dieselben Zuordnungen und Gesamtmengen. Der normale
+Planungsdienst prüft Bedarf und Reservierungen erneut; zusätzlicher Bedarf wird
+nicht gebucht. Änderungen an Produkten, Packungen oder Bedarf blockieren den
+Neustart. Dieselbe UUID führt zum vorhandenen Ergebnis, niemals zu einem weiteren
+Browserauftrag. Laufende, erfolgreiche oder möglicherweise bereits verändernde
+Versuche werden über diesen Weg nicht wiederholt. Kein Checkout und keine Bestellung.

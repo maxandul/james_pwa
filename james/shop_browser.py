@@ -140,20 +140,26 @@ def preview(plan_id):
         abort(404)
     error, status = None, 200
     if request.method == 'POST':
-        from .coop_pilot import queue_plan
+        from .coop_pilot import queue_plan, retry_plan
         from .assortment import version_matches
         from .services import Conflict
         try:
-            version_matches(plan, request.form.get('version'))
+            if request.form.get('action') != 'retry':
+                version_matches(plan, request.form.get('version'))
             if request.form.get('consent') != 'yes':
                 raise ValueError('Bitte den konkreten Warenkorbtest bestätigen.')
-            queue_plan(plan, browser)
+            if request.form.get('action') == 'retry':
+                plan = retry_plan(plan, browser, request.form.get('request_id', ''), request.form.get('version'))
+            else:
+                queue_plan(plan, browser)
             db.session.commit()
             return redirect(url_for('shop_browser.preview', plan_id=plan.id))
         except ValueError as exc:
             db.session.rollback()
             error, status = str(exc), 409 if isinstance(exc, Conflict) else 400
-    return render_template('coop_preview.html', plan=plan, error=error, **coop_preview(plan)), status
+    from uuid import uuid4
+    return render_template('coop_preview.html', plan=plan, error=error, retry_request_id=str(uuid4()),
+        **coop_preview(plan)), status
 
 
 @shop_browser.route('/shop-browser/coop/pilot', methods=['GET','POST'])
