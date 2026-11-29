@@ -201,3 +201,84 @@ def test_uncertain_coop_add_consumes_click_budget():
     with pytest.raises(RuntimeError):
         d.click(SimpleNamespace(button='left',keys=[],x=3,y=4))
     assert d.page.mouse.click.call_count == 2
+
+
+def test_explicit_account_retry_reuses_demand_and_preserves_receipt(enabled, client):
+    import re
+    from james.models import ShoppingNeed
+    pid, old_id, _ = prepared(enabled, confirmed_at=utcnow())
+    path = f'/shop-browser/coop/preview/{old_id}'
+    with enabled.app_context():
+        old = db.session.get(PurchasePlan, old_id)
+        old.cart_state = 'ACCOUNT_NOT_VERIFIED'
+        db.session.commit()
+        version = old.version
+        before = [(n.id, n.quantity) for n in db.session.scalars(select(ShoppingNeed).order_by(ShoppingNeed.id))]
+        item_count = db.session.scalar(select(func.count(HouseholdItem.id)))
+    html = client.get(path).text
+    assert 'Mit gespeicherter Anmeldung erneut testen' in html
+    token = re.search(r'name="csrf_token" value="([^"]+)"', html)[1]
+    request_id = re.search(r'name="request_id" value="([^"]+)"', html)[1]
+    data = {'action':'retry', 'version':version, 'request_id':request_id, 'consent':'yes'}
+    assert client.post(path, data=data).status_code == 400
+    data['csrf_token'] = token
+    result = client.post(path, data=data)
+    assert result.status_code == 302
+    assert client.post(path, data=data).headers['Location'] == result.headers['Location']
+    with enabled.app_context():
+        old = db.session.get(PurchasePlan, old_id)
+        new = db.session.scalar(select(PurchasePlan).where(PurchasePlan.request_id == request_id))
+        assert old.state == 'cancelled' and old.cart_state == 'ACCOUNT_NOT_VERIFIED'
+        assert new.id != old.id and new.cart_state == 'queued' and new.lines == old.lines
+        assert [(n.id,n.quantity) for n in db.session.scalars(select(ShoppingNeed).order_by(ShoppingNeed.id))] == before
+        assert db.session.scalar(select(func.count(HouseholdItem.id))) == item_count
+        assert db.session.scalar(select(func.count(ShopOffer.id))) == 3
+        assert db.session.scalar(select(func.count(PurchasePlan.id))) == 2
+
+
+@pytest.mark.parametrize('state,actions', [('running',0),('queued',0),('CART_READY',0),('ACCOUNT_NOT_VERIFIED',1)])
+def test_retry_rejects_active_successful_or_partially_mutated_attempt(enabled, state, actions):
+    from james.coop_pilot import retry_plan
+    pid, old_id, _ = prepared(enabled, confirmed_at=utcnow())
+    with enabled.app_context():
+        old = db.session.get(PurchasePlan, old_id)
+        old.cart_state, old.cart_actions = state, actions
+        db.session.commit()
+        with pytest.raises(Conflict):
+            retry_plan(old, db.session.get(ShopBrowser,pid), str(uuid4()), old.version)
+        db.session.rollback()
+        assert db.session.get(PurchasePlan,old_id).state == 'draft'
+
+
+def test_retry_stale_mapping_rolls_back_failed_plan_reservations(enabled):
+    from james.coop_pilot import retry_plan
+    pid, old_id, _ = prepared(enabled, confirmed_at=utcnow())
+    with enabled.app_context():
+        old = db.session.get(PurchasePlan,old_id)
+        old.cart_state = 'ACCOUNT_NOT_VERIFIED'
+        offer = db.session.scalar(select(ShopOffer))
+        offer.shop_sku = '9999999'
+        db.session.commit()
+        with pytest.raises(Conflict):
+            retry_plan(old, db.session.get(ShopBrowser,pid), str(uuid4()), old.version)
+        db.session.rollback()
+        assert db.session.get(PurchasePlan,old_id).state == 'draft'
+        assert db.session.scalar(select(func.count(PurchasePlan.id))) == 1
+
+
+def test_retry_missing_consent_and_stale_version_leave_attempt_unchanged(enabled, client):
+    pid, old_id, _ = prepared(enabled, confirmed_at=utcnow())
+    path = f'/shop-browser/coop/preview/{old_id}'
+    with enabled.app_context():
+        old = db.session.get(PurchasePlan, old_id)
+        old.cart_state = 'ACCOUNT_NOT_VERIFIED'
+        db.session.commit()
+        version = old.version
+    token = csrf(client,path)
+    data = {'csrf_token':token,'action':'retry','request_id':str(uuid4()),'version':version+1}
+    assert client.post(path,data=data).status_code == 400
+    data['consent'] = 'yes'
+    assert client.post(path,data=data).status_code == 409
+    with enabled.app_context():
+        assert db.session.get(PurchasePlan,old_id).state == 'draft'
+        assert db.session.scalar(select(func.count(PurchasePlan.id))) == 1

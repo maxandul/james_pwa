@@ -8,6 +8,17 @@
 {% for target in targets %}<section class="panel"><h2>{{ target.item }}</h2><p>{{ target.brand }} · {{ target.product }}</p><p>Packung: <strong>{{ target.package }}</strong> · Coop-Artikelnummer: <strong>{{ target.sku }}</strong></p><p>Gewünschte Gesamtmenge im Warenkorb: <strong>{{ target.quantity }} Packung(en)</strong>.</p><p>Bedarf: {{ target.need }} {{ target.unit }} · Abgedeckt: {{ target.covered|amount }} {{ target.unit }} · Mehrmenge durch Packungsrundung: {{ target.extra|amount }} {{ target.unit }}.</p><a class="button button--outline" href="{{ target.url }}" target="_blank" rel="noopener noreferrer">Genaues Produkt bei Coop öffnen</a><a class="button button--quiet" href="{{ url_for('products.manage', item_id=target.item_id) }}">Produktzuordnung prüfen</a></section>{% endfor %}
 {% if ready %}<div class="notice" role="status">Die gespeicherten Produktzuordnungen sind vollständig und von euch bestätigt. Preise, Lieferbarkeit und vorhandene Warenkorbmengen sind noch nicht live geprüft.</div>{% endif %}
 {% if ready and not plan.cart_state %}<form method="post" class="panel form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ plan.version }}"><label><input type="checkbox" name="consent" value="yes" required> Genau diese Gesamtmengen im gespeicherten Coop-Konto vorbereiten. Andere Positionen bleiben erhalten. Browserzeit und OpenAI-Aufrufe werden verwendet; Browseransichten gehen zur Steuerung an OpenAI. Kein Checkout und keine Bestellung.</label><button class="button button--primary" type="submit">Coop-Warenkorbtest starten</button><p>Höchstens zwölf Minuten ab Start. Keine automatische Wiederholung bei unklarem Ausgang.</p></form>{% endif %}
+{% if ready and plan.cart_state == 'ACCOUNT_NOT_VERIFIED' and plan.cart_actions == 0 %}
+<form method="post" class="panel form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="version" value="{{ plan.version }}">
+<input type="hidden" name="action" value="retry">
+<input type="hidden" name="request_id" value="{{ retry_request_id }}">
+<label><input type="checkbox" name="consent" value="yes" required> Ich habe das richtige Coop-Konto erneut bestätigt. Genau diese Gesamtmengen einmalig vorbereiten; keine zusätzlichen Einkaufsbedarfe. Browserzeit und OpenAI-Aufrufe werden verwendet; Browseransichten gehen an OpenAI. Kein Checkout und keine Bestellung.</label>
+<button class="button button--primary" type="submit">Mit gespeicherter Anmeldung erneut testen</button>
+<p>Der bisherige Fehlversuch bleibt erhalten. Produktzuordnungen und Gesamtmengen bleiben gleich. Keine automatische Wiederholung.</p>
+</form>
+{% endif %}
 <p>Eine vorbereitete Liste und ein gefüllter Warenkorb sind keine Bestellung.</p>
 <a class="button button--outline" href="{{ url_for('shop_browser.index', shop_key='coop') }}">Coop-Anmeldung öffnen</a>
 {% endblock %}

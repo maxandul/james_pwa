@@ -50,6 +50,43 @@ def queue_plan(plan, profile, *, saved_login_authorized=False):
         profile.live_url = None
 
 
+def retry_plan(plan, profile, request_id, version):
+    """Explicit retry only after an account check failed without cart actions."""
+    from .assortment import version_matches
+    request_id = str(UUID(request_id))
+    lock_household(plan.household_id)
+    existing = db.session.scalar(select(PurchasePlan).where(
+        PurchasePlan.household_id == plan.household_id, PurchasePlan.request_id == request_id))
+    if existing:
+        # A retained UUID receipt never queues a second execution.
+        if existing.source_id != plan.source_id or existing.lines != plan.lines:
+            raise Conflict('Diese Auftragskennung gehört zu einem anderen Vorhaben.')
+        return existing
+    db.session.refresh(plan)
+    version_matches(plan, version)
+    if plan.state != 'draft' or plan.cart_state != 'ACCOUNT_NOT_VERIFIED' or plan.cart_actions != 0:
+        raise Conflict('Ein Neustart ist nur nach einer Kontoprüfung ohne Warenkorbaktionen möglich.')
+    preview = coop_preview(plan)
+    if not preview['ready']:
+        raise Conflict(' '.join(preview['problems']))
+    # Release only this failed plan's reservations, retaining its result/history.
+    plan.state = 'cancelled'
+    db.session.flush()
+    from .models import HouseholdItem
+    chosen = [(db.session.get(HouseholdItem, line['item_id']), line) for line in plan.lines]
+    review = {'request_id': request_id, 'source_version': plan.source.version,
+        'versions': {str(item.id): item.version for item, _ in chosen},
+        'offers': {str(item.id): [[o.id, o.version, o.product.version] for o in item_offers(item)]
+                   for item, _ in chosen}}
+    form = {f'include_{item.id}': '1' for item, _ in chosen}
+    form.update({f'quantity_{item.id}': str(line['quantity']) for item, line in chosen})
+    replacement = create_plan(plan.household_id, plan.source_id, review, form)
+    if replacement.lines != plan.lines:
+        raise Conflict('Die Produktzuordnung oder der Bedarf wurde geändert. Bitte neu prüfen.')
+    queue_plan(replacement, profile)
+    return replacement
+
+
 def prepare_pilot(request_id, *, queue=False):
     request_id = str(UUID(request_id))
     bound = current_app.config.get('SHOP_BROWSER_HOUSEHOLD_ID') or current_app.config.get('GALAXUS_HOUSEHOLD_ID')
