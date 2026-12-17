@@ -4,94 +4,123 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const js = fs.readFileSync(path.join(__dirname, '../app/src/main/assets/cart-guard.js'), 'utf8');
-const product = {sku:'3032108', name:'Barilla Spaghetti No. 5', pack:'500 g', before:0};
+const product = {sku:'3032108', name:'Barilla Spaghetti No. 5', pack:'500 g', target:2, before:0};
 
-function environment({url='https://www.coop.ch/de/spaghetti/p/3032108', title=product.name,
-                      pack='500 g', labels=['In den Warenkorb'], hidden=false,
-                      disabled=false, obscured=false, foreign=false}={}) {
+function environment(options={}) {
+  const {url='https://www.coop.ch/de/spaghetti/p/3032108', title=product.name,
+    pack='500 g', sku=product.sku, quantity=null, noAdd=false, extraAdd=false,
+    extraInput=false, wrongAdd=false, hidden=false, disabled=false, obscured=false,
+    login=false, loginLink=false, missingCart=false, dialog=false, ready='complete',
+    plusCount=1, simultaneousAdd=false, outsideAdd=false} = options;
   function node(tag, innerText='', attrs={}) {
     return {nodeType:1, tagName:tag.toUpperCase(), innerText, attrs, isConnected:true, style:{},
       children:[], parentElement:null, clicks:0,
-      getAttribute(k){return this.attrs[k] ?? null},
+      getAttribute(k){return Object.hasOwn(this.attrs,k)?this.attrs[k]:null},
       getBoundingClientRect(){return {left:10,top:10,width:100,height:40}},
       contains(n){return this===n || this.children.some(c=>c.contains(n))},
       append(n){this.children.push(n); n.parentElement=this;return n},
       scrollIntoView(){}, click(){this.clicks++},
       querySelectorAll(selector){
         const list = this.children.flatMap(c=>[c,...c.querySelectorAll('*')]);
-        if(selector==='*')return list;
-        const tags = selector.split(',').map(x=>x.trim());
-        return list.filter(n=>tags.some(t=>t==='[role="heading"]' ? n.attrs.role==='heading' :
-                                           t==='[role="button"]' ? n.attrs.role==='button' :
-                                           t==='[role="main"]' ? n.attrs.role==='main' :
-                                           t==='a[href]' ? n.tagName==='A' && n.attrs.href :
-                                           n.tagName.toLowerCase()===t));
+        if(selector==='*') return list;
+        return list.filter(n=>selector.split(',').some(raw=>{
+          let t=raw.trim(), tag=t.match(/^[a-z][a-z0-9-]*/i);
+          if(tag && n.tagName.toLowerCase()!==tag[0].toLowerCase()) return false;
+          for(const m of t.matchAll(/\[([^=\]]+)(?:="([^"]*)")?\]/g)){
+            if(n.getAttribute(m[1])===null || (m[2]!==undefined && n.getAttribute(m[1])!==m[2])) return false;
+          }
+          return true;
+        }));
       }
     };
   }
   const body=node('body');
-  const main=body.append(node('main'));
-  const head=main.append(node('h1',title));
-  main.append(node('span',pack));
-  const holder=main.append(node('div'));
-  if(foreign) holder.append(node('a','Andere Ware',{href:'/de/anders/p/9999999'}));
-  const buttons=labels.map(text=>holder.append(node('button',text)));
-  for(const button of buttons) {button.hidden=hidden;button.disabled=disabled}
-  const document={querySelectorAll:s=>body.querySelectorAll(s), elementFromPoint:()=>obscured ? head : buttons[0]};
-  const context=vm.createContext({location:{href:url},URL,document,window:{},
-      getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})});
-  const call=(mode,p=product,token='nonce')=>{
-    const r=vm.runInContext(js+'('+JSON.stringify(p)+','+JSON.stringify(mode)+','+JSON.stringify(token)+')',context);
-    return JSON.parse(JSON.stringify(r));
+  if (!missingCart) body.append(node('a','Warenkorb',{'data-testauto':'basket','aria-label':'Warenkorb. Wert 0 CHF. Öffnet Mini-Warenkorb im rechten Bereich der Website','href':login?'/de/login/popup?source=cartbutton':'/de/cart'}));
+  if (loginLink) body.append(node('a','Anmelden',{href:'/de/login/popup'}));
+  if (dialog) body.append(node('div','Dialog',{'role':'dialog'}));
+  const root=body.append(node('div','',{'data-product-basic-info':'','data-productid':sku}));
+  const head=root.append(node('h1',title));
+  root.append(node('span',pack));
+  const panel=root.append(node('div'));
+  const buttons=[];
+  const add=(container,wrong=false)=>{
+    const b=container.append(node('button','In den Warenkorb',{'data-add-to-basket':'','data-testauto':'productbasket','data-cs-override-id':'add-to-basket-'+(wrong?'9999999':product.sku),'aria-label':'Produkt in den Warenkorb legen'}));
+    buttons.push(b);return b;
   };
-  return {call,buttons,head};
-}
-test('preview never clicks; same token allows only one click',()=>{
-  const e=environment();
-  assert.deepEqual(e.call('preview'),{ok:true,code:'PREVIEW_READY'});
-  assert.equal(e.buttons[0].clicks,0);
-  assert.equal(e.call('click').code,'CLICK_DISPATCHED');
-  assert.equal(e.call('click').code,'PREVIEW_STALE');
-  assert.equal(e.buttons[0].clicks,1);
-});
-test('exact article URL and HTTPS are required',()=>{
-  for(const url of ['http://www.coop.ch/de/p/3032108','https://www.coop.ch.evil.tld/de/p/3032108',
-    'https://www.coop.ch/de/p/3033241','https://www.coop.ch/de/p/3032108?x=1',
-    'https://www.coop.ch/de/p/3032108#checkout','https://someone@www.coop.ch/de/p/3032108']){
-    const e=environment({url}); assert.equal(e.call('preview').code,'URL_NOT_EXACT'); assert.equal(e.buttons[0].clicks,0);
+  if ((quantity===null && !noAdd)||simultaneousAdd) add(panel,wrongAdd);
+  if (extraAdd) add(panel);
+  if (outsideAdd) add(body.append(node('div')),false);
+  function input(value) {const el=panel.append(node('input','',{'aria-label':'Anzahl im Warenkorb'})); el.value=String(value); return el}
+  let qtyInput=null;
+  if (quantity!==null) {
+    qtyInput=input(quantity);
+    if(extraInput) input(quantity);
+    for(let i=0;i<plusCount;i++)buttons.push(panel.append(node('button','+',{'aria-label':'Menge um 1 erhöhen','title':'Menge erhöhen'})));
   }
-});
-test('wrong product name or pack stops',()=>{
-  assert.equal(environment({title:'Other spaghetti'}).call('preview').code,'PRODUCT_NAME_NOT_EXACT');
-  for(const pack of ['1500 g','1 kg','1.500 g','500 Gramm']) assert.equal(environment({pack}).call('preview').code,'PACK_NOT_VISIBLE');
-});
-test('ambiguous, disabled, hidden or obscured controls stop',()=>{
-  assert.equal(environment({labels:['In den Warenkorb','In den Warenkorb']}).call('preview').code,'BUTTON_AMBIGUOUS');
-  assert.equal(environment({disabled:true}).call('preview').code,'BUTTON_NOT_FOUND');
-  assert.equal(environment({hidden:true}).call('preview').code,'BUTTON_NOT_FOUND');
-  assert.equal(environment({obscured:true}).call('preview').code,'BUTTON_OBSCURED');
-});
-test('foreign recommendation and checkout control excluded',()=>{
-  assert.equal(environment({foreign:true}).call('preview').code,'BUTTON_NOT_FOUND');
-  assert.equal(environment({labels:['Zur Kasse']}).call('preview').code,'BUTTON_NOT_FOUND');
-});
-test('plus only after previous quantity and without obsolete token',()=>{
-  const e=environment({labels:['+']});
-  assert.equal(e.call('preview').code,'BUTTON_NOT_FOUND');
-  const p={...product,before:1};
-  assert.equal(e.call('preview',p).code,'PREVIEW_READY');
-  assert.equal(e.call('click',p,'different').code,'PREVIEW_STALE');
-  assert.equal(e.buttons[0].clicks,0);
-  assert.equal(e.call('click',p).code,'CLICK_DISPATCHED');
-});
-test('page identity and button visibility are checked again before clicking',()=>{
+  for(const b of buttons){b.hidden=hidden;b.disabled=disabled}
+  const document={readyState:ready,querySelectorAll:s=>body.querySelectorAll(s),elementFromPoint:()=>obscured ? head : buttons[0]};
+  const context=vm.createContext({location:{href:url},URL,document,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})});
+  const call=(mode,p=product)=>JSON.parse(JSON.stringify(vm.runInContext(js+'('+JSON.stringify(p)+','+JSON.stringify(mode)+')',context)));
+  return {call,buttons,head,qtyInput,totalClicks:()=>buttons.reduce((n,b)=>n+b.clicks,0)};
+}
+
+test('read zero from exact primary add only; read never clicks',()=>{
   const e=environment();
-  assert.equal(e.call('preview').code,'PREVIEW_READY');
-  e.buttons[0].disabled=true;
-  assert.equal(e.call('click').code,'BUTTON_NOT_FOUND');
-  assert.equal(e.buttons[0].clicks,0);
-  const f=environment();
-  f.call('preview'); f.head.innerText='Wrong';
-  assert.equal(f.call('click').code,'PRODUCT_NAME_NOT_EXACT');
-  assert.equal(f.buttons[0].clicks,0);
+  assert.deepEqual(e.call('read'),{ok:true,code:'READ_ZERO_ADD_PRESENT',quantity:0});
+  assert.equal(e.totalClicks(),0);
+  assert.equal(environment({noAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({wrongAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({extraAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
+});
+test('positive count is the exact product quantity input',()=>{
+  const e=environment({quantity:2});
+  assert.deepEqual(e.call('read'),{ok:true,code:'READ_CART_INPUT',quantity:2});
+  assert.equal(e.totalClicks(),0);
+  for(const quantity of ['0','1.5','5 kg','', '01','1000'])
+    assert.equal(environment({quantity}).call('read').code,'QUANTITY_UNKNOWN');
+});
+test('signed-out or dialog state cannot even read a quantity',()=>{
+  assert.equal(environment({login:true}).call('read').code,'ACCOUNT_NOT_VERIFIED');
+  assert.equal(environment({loginLink:true}).call('click').code,'ACCOUNT_NOT_VERIFIED');
+  assert.equal(environment({missingCart:true}).call('read').code,'CART_HEADER_UNKNOWN');
+  assert.equal(environment({dialog:true}).call('click').code,'DIALOG_VISIBLE');
+  assert.equal(environment({ready:'loading'}).call('click').code,'PAGE_NOT_READY');
+});
+test('exact article URL, product root, name and pack are required',()=>{
+  for(const url of ['http://www.coop.ch/de/p/3032108','https://www.coop.ch.evil.tld/de/p/3032108',
+    'https://www.coop.ch/de/p/3033241','https://www.coop.ch/de/p/3032108?x=1','https://www.coop.ch/de/p/3032108#checkout']){
+    const e=environment({url}); assert.equal(e.call('click').code,'URL_NOT_EXACT');assert.equal(e.totalClicks(),0);
+  }
+  assert.equal(environment({sku:'3033241'}).call('click').code,'PRODUCT_SCOPE_UNKNOWN');
+  assert.equal(environment({title:'Other spaghetti'}).call('click').code,'PRODUCT_NAME_NOT_EXACT');
+  for(const pack of ['1500 g','1 kg','1.500 g','500 Gramm']) assert.equal(environment({pack}).call('read').code,'PACK_NOT_VISIBLE');
+});
+test('read rejects conflicting controls and missing identity',()=>{
+  assert.equal(environment({quantity:1,extraInput:true}).call('click',{...product,before:1}).code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({quantity:1,simultaneousAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({disabled:true}).call('click').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({hidden:true}).call('click').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({quantity:1,plusCount:2}).call('click',{...product,before:1}).code,'ADD_CONTROL_UNKNOWN');
+});
+test('click only the unique primary add, ignoring recommendations',()=>{
+  const e=environment({outsideAdd:true});
+  assert.equal(e.call('click').code,'CLICK_DISPATCHED');
+  assert.equal(e.buttons[0].clicks,1);assert.equal(e.buttons[1].clicks,0);
+});
+test('plus only if observed count exactly equals expected and target is not reached',()=>{
+  const e=environment({quantity:1});
+  assert.equal(e.call('click').code,'PRECONDITION_CHANGED');assert.equal(e.totalClicks(),0);
+  assert.equal(e.call('click',{...product,before:1}).code,'CLICK_DISPATCHED');
+  e.qtyInput.value='2';
+  assert.equal(e.call('click',{...product,before:1}).code,'PRECONDITION_CHANGED');
+  assert.equal(e.call('click',{...product,before:2}).code,'PRECONDITION_CHANGED');
+  assert.equal(e.totalClicks(),1);
+});
+test('obscured control never clicks',()=>{
+  const e=environment({obscured:true});assert.equal(e.call('click').code,'BUTTON_OBSCURED');assert.equal(e.totalClicks(),0);
+});
+test('no click if target invalid or plan mode invalid',()=>{
+  const e=environment();
+  assert.equal(e.call('click',{...product,target:9}).code,'INVALID_JOB');
+  assert.equal(e.call('pay').code,'INVALID_MODE');assert.equal(e.totalClicks(),0);
 });
