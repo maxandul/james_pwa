@@ -6,7 +6,7 @@
         android:usesCleartextTraffic="false"
         android:label="James Runner"
         android:theme="@style/AppTheme"
-        android:icon="@android:drawable/ic_menu_compass"
+        android:icon="@drawable/ic_runner"
         android:supportsRtl="true">
         <activity android:name=".MainActivity"
             android:exported="true"
