@@ -1,0 +1,60 @@
+name: James Android Runner – Praxistest
+on:
+  push:
+    branches: ['feat/android-runner-poc']
+    paths:
+      - 'android-runner/**'
+      - '.github/workflows/android-runner-poc.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-apk:
+    if: github.ref == 'refs/heads/feat/android-runner-poc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Guard tests (synthetic DOMs only)
+        run: node --test android-runner/tests/*.test.cjs
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          sdkmanager --install "platforms;android-36" "build-tools;35.0.0"
+      - name: Compile release APK
+        run: gradle --no-daemon -p android-runner :app:assembleRelease
+      - name: Sign a one-off, non-debuggable test APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RUNNER_KEY_PASSWORD="$(openssl rand -hex 24)"
+          keystore="$(mktemp -d)"
+          trap 'rm -rf "$keystore"' EXIT
+          keytool -genkeypair -noprompt -storetype PKCS12 \
+            -keystore "$keystore/test.p12" -alias james-test -keyalg RSA -keysize 2048 \
+            -validity 365 -dname "CN=James Runner private test build" \
+            -storepass "$RUNNER_KEY_PASSWORD" -keypass "$RUNNER_KEY_PASSWORD"
+          mkdir -p dist
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f 4 android-runner/app/build/outputs/apk/release/app-release-unsigned.apk "$keystore/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore/test.p12" --ks-key-alias james-test \
+            --ks-pass env:RUNNER_KEY_PASSWORD --key-pass env:RUNNER_KEY_PASSWORD \
+            --out dist/JamesRunner-0.1.0.apk "$keystore/aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs dist/JamesRunner-0.1.0.apk
+          "$tools/aapt" dump badging dist/JamesRunner-0.1.0.apk
+          (cd dist && sha256sum JamesRunner-0.1.0.apk > SHA256SUMS.txt)
+          cp android-runner/README.md dist/README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JamesRunner-0.1.0
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
