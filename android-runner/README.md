@@ -1,46 +1,66 @@
-# James Android Runner – Coop-Praxistest 0.1.0
+# James Android Runner – Coop-Praxistest 0.2.0
 
-Eigenständiger, privater Machbarkeitstest für das Galaxy Tab S8 (SM-X700, Android 16).
-Keine Integration in die produktive James-PWA und kein Railway-Deployment.
+Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
+Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
+alle drei Varianten und sechs Packungen im echten Coop-Warenkorb.
+Version 0.2 automatisiert das Ermitteln, Ergänzen und erneute Prüfen der Mengen.
+Keine Änderung an PWA, Railway, Browserbase oder Galaxus.
 
-## Installation
+## Installation und Signierung (einmalig)
 
-- Aktualisiere über Google Play zunächst **Android System WebView** (stabile Version).
-- Lade das ZIP-Artefakt des erfolgreichen GitHub-Actions-Builds herunter. Entpacke es
-  und installiere `JamesRunner-0.1.0.apk` auf deinem privaten Tablet.
-- Die APK ist signiert und nicht als Debug-App gebaut. Kein Play-Store-Verfahren,
-  kein Root oder dauerhaft aktivierter Entwicklermodus.
-- Android bzw. Samsung Auto Blocker kann externe APK-Installationen blockieren.
-  Installiere ausschliesslich das selbst gebaute, geprüfte Artefakt. Falls du eine
-  einmalige Freigabe für den verwendeten Datei-Manager erteilst, entziehe sie
-  nach der Installation wieder. Lass sonstige Sicherheitseinstellungen unverändert.
-- Diese erste Version wird pro Build mit einem temporären Schlüssel signiert.
-  Bei einem späteren Build muss die Test-App daher ggf. deinstalliert werden
-  (dabei gehen die lokale Sitzung und der Prüfbericht verloren). Für die
-  produktive Variante ist ein eigener, dauerhaft gesicherter Signaturschlüssel nötig.
+- Version 0.1 wurde mit einem temporären Testschlüssel signiert. Android erlaubt
+  kein Update auf den neuen permanenten Schlüssel: **0.1 einmal deinstallieren,
+  danach 0.2 installieren und einmal erneut bei Coop anmelden.**
+  Die echten Coop-Warenkorbpositionen auf dem Shop-Konto werden dadurch nicht
+  absichtlich verändert. Der lokale 0.1-Prüfbericht und die WebView-Sitzung gehen
+  beim Deinstallieren verloren. Vorher bei Bedarf den Prüfbericht kopieren.
+- Ab 0.2 wird derselbe private Schlüssel für alle APK-Updates verwendet.
+  Die App-ID bleibt gleich. Keine erneute Installation oder neue Anmeldung
+  für ein normales Update erforderlich, sofern Coop die Sitzung beibehält.
+- Aktualisiere Android System WebView (stabile Version) über Google Play.
+  Installiere die geprüfte, signierte APK von GitHub Actions oder aus der
+  bereitgestellten Datei. Kein Play-Store-Verfahren, kein Root.
+- Android/Samsung Auto Blocker kann externe APK-Installationen verhindern.
+  Installiere ausschliesslich das geprüfte eigene Artefakt. Lass sicherheitsrelevante
+  Einstellungen unverändert, bis die konkrete Meldung geklärt ist.
 
-## Testablauf
+### Dauerhafter APK-Schlüssel
 
-1. App öffnen. Im integrierten WebView die Coop-Anmeldung manuell durchführen.
-   Keine Zugangsdaten an James übermitteln. Bei geblocktem Login abbrechen und
-   melden, statt einen Sicherheitsmechanismus zu umgehen.
-2. Sichtbares richtiges Konto kontrollieren. **Anmeldung speichern & schliessen**
-   antippen und bestätigen. App neu öffnen. Prüfe, ob das richtige Konto ohne
-   erneute Anmeldung sichtbar ist. Das ist der erste Nachweis.
-3. Im WebView den echten Warenkorb öffnen. Die drei Testprodukte müssen jeweils
-   0 Packungen im Warenkorb haben. Sonstige Produkte müssen nicht entfernt werden.
-   Erst dann **Warenkorbtest starten** und die Ausgangslage bestätigen.
-4. Der Runner öffnet nacheinander exakte Produktseiten. Warte, bis die Seite
-   vollständig sichtbar und ein allfälliger Hinweis geschlossen ist.
-   **Schaltfläche prüfen** sucht die erwartete, eindeutige Schaltfläche.
-5. Kontrolliere den grün markierten Button auf dem korrekten Produkt.
-   **Nicht innerhalb des Shops darauf tippen**. Mit **Einen Klick bestätigen**
-   führst du genau einen Runner-Klick aus. Danach im echten Shop prüfen,
-   ob die angegebene Menge stimmt, und bestätigen. Bei Unsicherheit **Stopp**.
-6. Am Ende den echten Warenkorb öffnen und alle Positionen prüfen.
-   Kein Checkout, keine Bestellung, keine Zahlung.
-7. **Prüfbericht** kopieren und im Chat teilen. Nach der Abnahme darfst du
-   die Testartikel bei Bedarf manuell aus dem Warenkorb entfernen.
+Einmal auf dem privaten Windows-PC `android-runner/tools/setup-signing.ps1`
+ausführen (GitHub CLI erforderlich). Das Skript erzeugt eine eigene verschlüsselte
+PKCS12-PFX-Sicherung in `%LOCALAPPDATA%\JamesRunnerSigning` und legt ausschliesslich
+im eigenen Repository `maxandul/james_pwa` zwei Actions-Secrets an:
+
+- `JAMES_RUNNER_KEYSTORE_B64`
+- `JAMES_RUNNER_KEYSTORE_PASSWORD`
+
+Die GitHub-Actions-Variable `JAMES_RUNNER_CERT_SHA256` enthält den öffentlichen
+Zertifikatsfingerabdruck zur Prüfung bei jedem Build. Repo-Secrets sind für
+vertrauenswürdige Workflows des Repos verfügbar; niemals den Schlüssel in Code,
+Logs, Build-Artefakte, Cloudbibliothek oder Chat aufnehmen. PFX-Sicherung und
+Passphrase getrennt sicher aufbewahren/privat sichern. Das Skript prüft vorhandene
+Signaturdaten und erzeugt nicht still einen Ersatzschlüssel. Freigabe und Login
+erfolgen lokal; nur `SIGNING_READY` oder der öffentliche Fingerabdruck melden.
+
+CI kompiliert auch ohne Schlüssel, stoppt vor Veröffentlichung, wenn Schlüssel
+oder Fingerabdruck fehlen/falsch sind. Kein Fallback auf temporären Schlüssel.
+Danach wird jeder Build mit demselben Zertifikat signiert und überprüft.
+
+## Testablauf 0.2
+
+1. In der App bei Coop anmelden, «Anmeldung speichern & schliessen», App neu öffnen.
+   Das richtige Konto muss sichtbar sein. Keine Zugangsdaten an James übermitteln.
+2. Zunächst die drei Zielmengen aus 0.1 im echten Warenkorb belassen, falls noch
+   vorhanden. Beim Klick auf «Warenkorbtest starten» einmal den gesamten Auftrag
+   bestätigen. Es sollten **0 Klicks** erfolgen, wenn die Ziele bereits stimmen.
+3. Nach erfolgreichem Prüflauf den echten Warenkorb öffnen und unabhängig abgleichen.
+   Dann (wenn gewünscht) manuell die drei Testartikel entfernen. Neuer Lauf mit
+   denselben Zielen soll **6 Klicks** ausführen. Teilmengen dürfen bereits im
+   Warenkorb liegen: nur fehlende Packungen werden ergänzt.
+4. App während eines Laufs im Vordergrund lassen, nicht gleichzeitig auf einem
+   anderen Gerät den Zielwarenkorb ändern. Bei Unsicherheit «Stopp».
+5. Am Ende den echten Coop-Warenkorb unabhängig ansehen und «Prüfbericht» kopieren.
+   Keine Bestellung/Checkout/Zahlung.
 
 | Artikelnummer | Produkt | Packung | Soll |
 |---|---|---|---:|
@@ -48,50 +68,67 @@ Keine Integration in die produktive James-PWA und kein Railway-Deployment.
 | 3033241 | Barilla Spaghetti No. 5 | 1 kg | 1 |
 | 3081654 | Naturaplan Bio Vollmilch 3,9% Milchfett Past | 1 l | 3 |
 
-Bei Abbruch können Änderungen bereits erfolgt sein. Nie blind neu starten
-oder Klicks wiederholen. Der tatsächliche Warenkorb ist massgebend.
-Der Runner liest keine kompletten Warenkorbdaten aus, die Mengen werden
-durch dich sichtbar bestätigt, nicht automatisch unabhängig verifiziert.
+## Automatische Prüfung, bewusst konservativ
 
-## Schutz / Grenzen
+Vor allen Änderungen lädt der Runner alle drei Produktseiten neu und prüft
+die sichtbare Mengenanzeige im exakten Produktcontainer. Die öffentliche
+Coop-Oberfläche wurde mit `data-product-basic-info`, `data-productid`,
+`data-testauto=productbasket`, `data-cs-override-id=add-to-basket-SKU` und
+dem Mengenfeld «Anzahl im Warenkorb» sowie dem Plus-Button «Menge um 1 erhöhen»
+beobachtet. Die Anzeige beim angemeldeten Tablet-Konto wird erst live geprüft.
 
-- Nur Netzwerkberechtigung. HTTPS, keine SSL-Fehler-Ausnahme. Top-Level-Navigation
-  nur zu Coop/Supercard-Domains; unbekannte Anmelde-Domains sind ein Testbefund.
-- Standard-WebView, keine UA-Maskierung, keine Passwort- oder Cookie-Auslesung,
-  kein JavaScript-Native-Bridge, keine Remote-Skripte, keine KI oder Fernsteuerung.
-  JavaScript ist für den Shop erforderlich; die sechs festen Aktionen prüfen URL,
-  Name, Packungsgrösse, sichtbare eindeutige Schaltfläche sowie eine vorher
-  markierte Elementidentität. Keine automatische Wiederholung.
-- WebView-Cookies verbleiben in app-lokalem Speicher. Kein Geräte-Backup,
-  kein Telemetrie-Upload, kein Export von URLs, HTML, Cookies, Kontodaten oder
-  Screenshots. Der lokale Prüfbericht enthält nur technische Statuscodes,
-  Artikelnummern, Mengen, Zeiten und WebView-/Android-Version.
-- Testprotokolle und Login können durch Android-Löschen der App-Daten entfernt
-  werden. Nicht löschen, solange wir die Sitzungspersistenz testen.
-- Wenn der Shop seinen Login oder Add-Button im WebView nicht unterstützt bzw.
-  die DOM-Struktur vom konservativen Selektor abweicht, stoppt der Test.
-  Kein Nachweis für Coop-Kompatibilität vor dem echten Tablet-Test.
+- Exakte HTTPS-Produkt-URL, sichtbarer Hauptcontainer, Artikelnummer, Titel,
+  Packungsgrösse und Warenkorb-Bedienelemente. Empfehlungen werden ausgeschlossen.
+  Bei Login-Hinweis oder gesperrtem/unklarem DOM wird gestoppt.
+- Mengenfeld «Anzahl im Warenkorb» ist die UI-Evidenz bei Menge > 0.
+  Null wird nur mit eindeutigem sichtbarem aktivem Add-Button der exakten SKU
+  und ohne widersprüchliche Mengenanzeige akzeptiert.
+- Vor jeglicher Mutation wird der gesamte Ausgangsbestand der drei Ziele gelesen.
+  Über Ziel: Stopp ohne Änderungen. Bereits am Ziel: keine Klicks.
+  Danach prüft der Runner erneut unmittelbar vor jedem Klick die bisher bekannte
+  Menge und dispatcht maximal einmal. Höchstens sechs Klickversuche pro Lauf.
+  Nach einem Klick muss die sichtbare Menge um genau eine steigen; sie wird
+  zweimal gelesen, anschliessend auf einer neu geladenen Produktseite geprüft.
+- Keine Wiederholung eines unklaren oder fehlgeschlagenen Klicks. Ein potenziell
+  verändernder Klick wird vorher lokal protokolliert. Bei einem Stopp bitte
+  im echten Warenkorb prüfen und nicht blind neu starten.
+- Abschliessend werden die drei Zielmengen auf erneut geladenen Produktseiten
+  abgeglichen. **Noch kein Parser der separaten Warenkorbseite**; die automatische
+  Prüfung nutzt die tatsächliche Mengenanzeige des Shops auf den Produktseiten.
+  Das Ergebnis im echten Warenkorb beim ersten Test nochmals selbst verifizieren.
+- No-cache-Lesezugriffe, nur im Vordergrund, feste Grenzen/Timeouts. Abbruch bei
+  unerwarteter Navigation, TLS-/Renderer-Fehler, Verlassen der App.
+  Keine automatischen Bestellungen/Checkout/Bezahlung, keine Ersatzprodukte,
+  keine Entfernungen oder Änderungen weiterer Produkte.
+
+## Datenschutz und Sicherheit
+
+Nur Netzwerkberechtigung. Cookies liegen im app-lokalen WebView-Speicher.
+Kein nativer JavaScript-Bridge, kein Auslesen von Passwörtern oder Cookies,
+kein Export von HTML oder Screenshots, kein Backend-/API-Zugriff,
+keine Shop-API, keine KI oder Fernsteuerung. Keine UA-Maskierung.
+Top-Level-URLs auf Coop/Supercard-Domains beschränkt; im Lauf nur zur exakten
+Produkt-URL der aktuellen Testposition. Prüfbericht mit Statuscodes, SKU,
+Mengen und Zeit, Android-/WebView-Version. Kein Konto, Adressen, Zugangsdaten
+oder kompletter Warenkorb im Bericht.
 
 ## Build und Tests
 
 Android SDK 36, Build Tools 35.0.0, JDK 17, Gradle 8.11.1, AGP 8.10.1.
-Keine zusätzlichen App-Bibliotheken. Der Workflow läuft ausschliesslich
-auf `feat/android-runner-poc`; er erstellt und signiert nur die APK.
-Die Android-App ändert keine PWA-Dateien und ruft keine James-API auf.
+CI läuft ausschliesslich auf `feat/android-runner-poc`. Quellcode, synthetische
+DOM-Tests und eigenständige Java-Tests für die Sollmengenlogik. Kein Deployment.
+Die Tests beweisen nicht die Kompatibilität mit dem echten angemeldeten Coop-DOM.
 
 ```sh
 node --test android-runner/tests/*.test.cjs
+javac -d /tmp/runner-test android-runner/app/src/main/java/ch/james/runner/RunnerPlan.java android-runner/tests/RunnerPlanTest.java
+java -cp /tmp/runner-test ch.james.runner.RunnerPlanTest
 gradle --no-daemon -p android-runner :app:assembleRelease
 ```
 
-Die Node-Tests prüfen synthetische DOMs, nicht die echte Coop-Seite.
-Die echte Anmeldung, Wiederöffnung und alle sechs Warenkorbklicks bleiben
-auf dem Tab S8 zu testen.
+## Nächster Schritt nach Abnahme
 
-## Nächster Schritt (erst nach Erfolg)
-
-Eindeutiges automatisches Warenkorblesen und Sollmengen-Idempotenz;
-danach begrenzte, authentifizierte Aufträge über James/Railway, mit einem
-lokalen Geräte-Token und WebView im Vordergrund. Kein eingehender Netzwerkport.
-Weiterhin getrennte ausdrückliche Freigabe für einen späteren Bestellabschluss.
-Galaxus-/Browserbase-Integration bleibt unverändert.
+Optional direkte Abgleichmöglichkeit der separaten Warenkorbansicht, danach
+begrenzte authentifizierte Aufträge über James/Railway mit lokalem Geräte-Token,
+WebView im Vordergrund. Keine eingehenden Ports. Keine produktive Änderung
+oder Bestellabschluss im vorliegenden Prototyp.
