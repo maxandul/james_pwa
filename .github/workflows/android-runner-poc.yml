@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,6 +27,10 @@ jobs:
           cache-disabled: true
       - name: Guard tests (synthetic DOMs only)
         run: node --test android-runner/tests/*.test.cjs
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
       - name: Install Android SDK components
         shell: bash
         run: |
