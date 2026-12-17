@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
@@ -36,12 +37,15 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.Arrays;
 
 public final class MainActivity extends Activity {
     private static final String HOME = "https://www.coop.ch/de/";
     private static final String GREEN = "#17645B";
     private static final String INK = "#20352F";
-    private static final int MAX_ACTIONS = 6;
+    private static final long READ_TIMEOUT_MS = 25000;
+    private static final long JS_TIMEOUT_MS = 8000;
+    private static final long POLL_MS = 850;
     private static final Product[] PRODUCTS = {
         new Product("3032108", "Barilla Spaghetti No. 5", "500 g", 2, HOME + "lebensmittel/vorraete/grundnahrungsmittel/teigwaren/spaghetti/barilla-spaghetti-no-5/p/3032108"),
         new Product("3033241", "Barilla Spaghetti No. 5", "1 kg", 1, HOME + "lebensmittel/vorraete/grundnahrungsmittel/teigwaren/spaghetti/barilla-spaghetti-no-5/p/3033241"),
@@ -54,17 +58,21 @@ public final class MainActivity extends Activity {
             this.sku = sku; this.name = name; this.pack = pack; this.quantity = quantity; this.url = url;
         }
     }
-    private enum Phase { IDLE, SCAN, SCANNING, PREVIEW, CLICKING, VERIFY, FINAL, STOPPED }
+    private enum Phase { IDLE, READING, CLICKING, WAIT_POST, STOPPED }
+    private enum ReadKind { BASELINE, PRE_CLICK, AFTER_RELOAD, FINAL }
     private Phase phase = Phase.IDLE;
+    private ReadKind readKind;
     private WebView web;
     private LinearLayout root;
     private TextView status, domain;
-    private Button primary, back, home, save, stop, report, reopen;
+    private Button primary, back, home, save, stop, report;
     private SharedPreferences prefs;
-    private Handler handler = new Handler(Looper.getMainLooper());
-    private int index, confirmed, attempts, generation;
-    private boolean canStart, rendererGone, active, closingForLogin;
-    private String token, script, receipt = "";
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private RunnerPlan plan;
+    private int index, generation, stableValue = -1, stableCount, evaluation;
+    private long deadline;
+    private boolean canStart, rendererGone, active, closingForLogin, committed, started, probeScheduled, evalInFlight;
+    private String lastReadCode = "PAGE_NOT_READY", script, receipt = "";
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -89,7 +97,7 @@ public final class MainActivity extends Activity {
             message("Ein früherer Lauf wurde unterbrochen. Bitte prüfe zuerst den echten Warenkorb.", "Neuen Test vorbereiten");
         } else {
             message(canStart
-                ? "Prüfe im Browser, ob das richtige Coop-Konto ohne erneute Anmeldung sichtbar ist. Öffne danach den Warenkorb."
+                ? "Prüfe das richtige Coop-Konto. Der Runner übernimmt anschliessend die Gesamtmengen des Tests selbstständig."
                 : "Melde dich in diesem Browser bei Coop an. Bestätige anschliessend das sichtbare Konto und schliesse den Runner.",
                 canStart ? "Warenkorbtest starten" : "Anmeldung speichern & schliessen");
         }
@@ -113,7 +121,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner · Coop", 20);
+        TextView title = label("James Runner 0.2 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -133,8 +141,6 @@ public final class MainActivity extends Activity {
         buttons.addView(home);
         back = button("Zurück", v -> { if (web != null && web.canGoBack() && !rendererGone) web.goBack(); });
         buttons.addView(back);
-        reopen = button("Produkt öffnen", v -> { if (phase == Phase.SCAN) openProduct(); });
-        buttons.addView(reopen);
         save = button("Anmeldung speichern", v -> saveLogin());
         buttons.addView(save);
         stop = button("Stopp", v -> stopRun("USER_STOP"));
@@ -145,6 +151,7 @@ public final class MainActivity extends Activity {
         header.addView(scroll);
         root.addView(header);
         web = new WebView(this);
+        web.setOnTouchListener((view, event) -> active);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         root.requestApplyInsets();
@@ -179,7 +186,13 @@ public final class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                if (!req.isForMainFrame() || navigationAllowed(req.getUrl().toString())) return false;
+                if (!req.isForMainFrame()) return false;
+                String url = req.getUrl().toString();
+                if (active && !exactProduct(url, PRODUCTS[index])) {
+                    stopRun("UNEXPECTED_NAVIGATION");
+                    return true;
+                }
+                if (navigationAllowed(url)) return false;
                 if (active) stopRun("NAVIGATION_BLOCKED");
                 else message("Ein Link ausserhalb der freigegebenen Coop-/Supercard-Domains wurde blockiert.", canStart ? "Warenkorbtest starten" : "Anmeldung speichern & schliessen");
                 return true;
@@ -191,8 +204,24 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 domain.setText("WebView · " + Uri.parse(url).getHost());
-                if (phase == Phase.SCANNING || phase == Phase.PREVIEW)
-                    stopRun("PAGE_CHANGED_AFTER_CHECK");
+                if (active) {
+                    if (phase != Phase.READING || !exactProduct(url, PRODUCTS[index]) || started) {
+                        view.stopLoading();
+                        stopRun("UNEXPECTED_NAVIGATION");
+                        return;
+                    }
+                    started = true;
+                }
+            }
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                if (active && phase == Phase.READING && started && exactProduct(url, PRODUCTS[index])) {
+                    committed = true;
+                    scheduleProbe(700);
+                }
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (active && phase == Phase.READING && started && committed &&
+                    exactProduct(url, PRODUCTS[index])) scheduleProbe(300);
             }
             @Override public void onReceivedSslError(WebView view, SslErrorHandler h, SslError error) {
                 h.cancel();
@@ -238,13 +267,14 @@ public final class MainActivity extends Activity {
 
     private void message(String text, String action) {
         status.setText(text); primary.setText(action);
-        primary.setEnabled(!rendererGone && phase != Phase.SCANNING && phase != Phase.CLICKING);
+        primary.setEnabled(!rendererGone && !active);
         home.setEnabled(!active && !rendererGone);
         save.setEnabled(!active && !rendererGone);
         stop.setEnabled(active);
-        reopen.setVisibility(phase == Phase.SCAN ? View.VISIBLE : View.GONE);
-        back.setEnabled(!rendererGone && phase != Phase.PREVIEW && phase != Phase.SCANNING && phase != Phase.CLICKING);
+        back.setEnabled(!active && !rendererGone);
+        report.setEnabled(!active);
     }
+
     private void confirm(String title, String body, String accept, Runnable action) {
         new AlertDialog.Builder(this).setTitle(title).setMessage(body)
             .setNegativeButton("Abbrechen", null)
@@ -252,20 +282,8 @@ public final class MainActivity extends Activity {
     }
 
     private void primaryAction() {
-        if (rendererGone) return;
-        switch (phase) {
-            case IDLE:
-                if (canStart) startTest(); else saveLogin();
-                break;
-            case STOPPED:
-                startTest();
-                break;
-            case SCAN: checkButton(); break;
-            case PREVIEW: clickButton(); break;
-            case VERIFY: verifyAmount(); break;
-            case FINAL: verifyFinal(); break;
-            default: break;
-        }
+        if (rendererGone || active) return;
+        if (canStart) startTest(); else saveLogin();
     }
 
     private void saveLogin() {
@@ -274,131 +292,258 @@ public final class MainActivity extends Activity {
             "Ist dein richtiges Coop-Konto sichtbar? Der Runner speichert nur die WebView-Sitzung. Nach dem Schliessen öffnest du die App erneut und prüfst, ob du noch angemeldet bist.",
             "Konto bestätigt", () -> {
                 CookieManager.getInstance().flush();
-                prefs.edit().putBoolean("login_saved", true).commit();
+                if (!prefs.edit().putBoolean("login_saved", true).commit()) {
+                    message("Anmeldebestätigung konnte nicht gespeichert werden.", "Anmeldung speichern");
+                    return;
+                }
                 closingForLogin = true;
                 finishAndRemoveTask();
             });
     }
+
     private void startTest() {
-        if (active || rendererGone) return;
-        if (!canStart) { saveLogin(); return; }
-        if (script == null) { stopRun("LOCAL_SCRIPT_MISSING"); return; }
-        confirm("Echte Warenkorbdaten prüfen",
-            "Bestätige nur, wenn du nach dem App-Neustart ohne erneute Anmeldung im richtigen Coop-Konto bist und im Warenkorb alle drei Testartikel momentan 0 Packungen haben.\n\n2 × Barilla 500 g · 1 × Barilla 1 kg · 3 × Naturaplan Vollmilch 1 l. Andere Artikel bleiben bestehen. Kein Checkout, keine Bestellung.",
-            "Konto und Ausgangslage bestätigt", () -> {
-                active = true; index = 0; confirmed = 0; attempts = 0; generation++;
-                receipt = "James Runner 0.1.0\n" + Instant.now() + " TEST_STARTED\nKonto und Ausgangslage durch Bedienperson bestätigt (0 Testpackungen).";
+        if (active || rendererGone || !canStart) return;
+        if (script == null) {
+            message("Der lokale Coop-Adapter fehlt.", "Test nicht verfügbar");
+            return;
+        }
+        confirm("Warenkorb vorbereiten",
+            "Bestätige das richtige, aktuell angemeldete Coop-Konto.\n\nZielmengen im echten Warenkorb:\n2 × Barilla 500 g\n1 × Barilla 1 kg\n3 × Naturaplan Vollmilch 1 l\n\n"
+            + "Der Runner liest zuerst alle drei vorhandenen Mengen, ergänzt nur fehlende Packungen und prüft nochmals. Ist eine Menge zu hoch oder unklar, stoppt er. Andere Artikel werden nicht verändert. Bitte App geöffnet lassen. Keine Bestellung, kein Checkout.",
+            "Zielmengen vorbereiten", () -> {
+                plan = new RunnerPlan(Arrays.stream(PRODUCTS).mapToInt(p -> p.quantity).toArray());
+                active = true; generation++;
+                receipt = "James Runner 0.2.0\n" + Instant.now() + " TEST_STARTED " + UUID.randomUUID()
+                    + "\nKonto durch Bedienperson bestätigt. Zielmengen: 2 / 1 / 3.";
                 if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
                     stopRun("RECEIPT_WRITE_FAILED"); return;
                 }
-                openProduct();
+                web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+                beginRead(ReadKind.BASELINE, 0);
             });
     }
 
     private String targetText() {
         Product p = PRODUCTS[index];
-        return "Artikel " + (index + 1) + "/3 · " + p.name + " · " + p.pack + " · bestätigt " + confirmed + "/" + p.quantity;
-    }
-    private void openProduct() {
-        if (!active || rendererGone) return;
-        token = null; generation++; phase = Phase.SCAN;
-        web.loadUrl(PRODUCTS[index].url);
-        message(targetText() + ". Warte bis die Seite vollständig sichtbar ist. Schliesse allfällige Hinweise im Shop.", "Schaltfläche prüfen");
+        return "Artikel " + (index + 1) + "/3 · " + p.name + " · " + p.pack + " · Ziel " + p.quantity;
     }
 
-    private void checkButton() {
-        if (!active || phase != Phase.SCAN) return;
-        Product p = PRODUCTS[index];
-        if (!exactProduct(web.getUrl(), p)) {
-            stopRun("PRODUCT_URL_NOT_EXACT"); return;
-        }
-        token = UUID.randomUUID().toString();
-        phase = Phase.SCANNING;
-        message(targetText() + ". Produkt und Bedienfeld werden geprüft.", "Prüfung läuft");
-        evaluate("preview");
+    private void invalidateWork() {
+        generation++; evaluation++; evalInFlight = false; probeScheduled = false;
+        handler.removeCallbacksAndMessages(null);
     }
-    private void clickButton() {
-        if (!active || phase != Phase.PREVIEW || attempts >= MAX_ACTIONS) return;
-        Product p = PRODUCTS[index];
-        if (!exactProduct(web.getUrl(), p)) { stopRun("PRODUCT_URL_CHANGED"); return; }
-        // Persist the attempt BEFORE invoking the one mutating script. Never retry a dispatched or unknown action.
-        attempts++;
-        if (!log("ATTEMPT " + attempts + " SKU " + p.sku + " Erwartet: " + (confirmed + 1))) {
-            stopRun("RECEIPT_WRITE_FAILED"); return;
-        }
-        phase = Phase.CLICKING;
-        message(targetText() + ". Einmaliger Klick wird ausgeführt.", "Klick läuft");
-        evaluate("click");
+
+    private void beginRead(ReadKind kind, int i) {
+        if (!active || rendererGone) return;
+        invalidateWork();
+        web.stopLoading();
+        index = i; readKind = kind; phase = Phase.READING;
+        started = false; committed = false;
+        resetProbe();
+        String action = kind == ReadKind.BASELINE ? "Ausgangsmengen lesen"
+            : kind == ReadKind.FINAL ? "Schlusskontrolle"
+            : kind == ReadKind.AFTER_RELOAD ? "Nach erneutem Laden prüfen" : "Vor dem Klick prüfen";
+        message(targetText() + ". " + action + " …", "Läuft");
+        armDeadline();
+        web.loadUrl(PRODUCTS[i].url);
     }
-    private void evaluate(String mode) {
-        final int epoch = ++generation;
+
+    private void resetProbe() {
+        stableValue = -1; stableCount = 0; lastReadCode = "PAGE_NOT_READY";
+        deadline = SystemClock.elapsedRealtime() + READ_TIMEOUT_MS;
+    }
+
+    private void armDeadline() {
+        final int epoch = generation;
+        handler.postDelayed(() -> {
+            if (active && epoch == generation) stopRun("READ_TIMEOUT_" + lastReadCode);
+        }, READ_TIMEOUT_MS + 100);
+    }
+
+    private void scheduleProbe(long delay) {
+        if (!active || probeScheduled || evalInFlight) return;
+        if (phase != Phase.READING && phase != Phase.WAIT_POST) return;
+        if (phase == Phase.READING && !committed) return;
+        final int epoch = generation;
+        probeScheduled = true;
+        handler.postDelayed(() -> {
+            if (!active || epoch != generation) return;
+            probeScheduled = false;
+            if (SystemClock.elapsedRealtime() >= deadline) {
+                stopRun("READ_TIMEOUT_" + lastReadCode); return;
+            }
+            if (!exactProduct(web.getUrl(), PRODUCTS[index])) {
+                stopRun("PRODUCT_URL_NOT_EXACT"); return;
+            }
+            evaluate("read", -1);
+        }, delay);
+    }
+
+    private void evaluate(String mode, int expectedBefore) {
+        if (!active || evalInFlight) return;
+        final int epoch = generation;
+        final int call = ++evaluation;
         final Product p = PRODUCTS[index];
         try {
             JSONObject args = new JSONObject();
-            args.put("sku", p.sku).put("name", p.name).put("pack", p.pack).put("before", confirmed);
-            String expression = script + "(" + args + "," + JSONObject.quote(mode) + "," + JSONObject.quote(token) + ")";
+            args.put("sku", p.sku).put("name", p.name).put("pack", p.pack)
+                .put("target", p.quantity).put("before", expectedBefore);
+            final String expression = script + "(" + args + "," + JSONObject.quote(mode) + ")";
+            evalInFlight = true;
             handler.postDelayed(() -> {
-                if (active && generation == epoch) stopRun("SCRIPT_TIMEOUT_" + mode);
-            }, 15000);
+                if (active && epoch == generation && evalInFlight && call == evaluation)
+                    stopRun("SCRIPT_TIMEOUT_" + mode.toUpperCase(java.util.Locale.ROOT));
+            }, JS_TIMEOUT_MS);
             web.evaluateJavascript(expression, value -> {
-                if (!active || epoch != generation) return;
-                generation++;
+                if (!active || epoch != generation || call != evaluation || !evalInFlight) return;
+                evalInFlight = false;
                 try {
                     JSONObject response = new JSONObject(value);
-                    if (!response.optBoolean("ok")) {
-                        stopRun(response.optString("code", "SCRIPT_RESULT_INVALID")); return;
+                    String code = safeCode(response.optString("code", "SCRIPT_RESULT_INVALID"));
+                    boolean ok = response.optBoolean("ok");
+                    Object raw = response.opt("quantity");
+                    int quantity = raw instanceof Number && ((Number)raw).doubleValue() == ((Number)raw).intValue()
+                        ? ((Number)raw).intValue() : -1;
+                    if ("click".equals(mode)) {
+                        if (!ok || !"CLICK_DISPATCHED".equals(code) || quantity != expectedBefore) {
+                            stopRun("CLICK_NOT_ACKNOWLEDGED_" + code); return;
+                        }
+                        if (!log("CLICK_DISPATCHED SKU " + p.sku + " – keine Mengenbestätigung")) {
+                            stopRun("RECEIPT_WRITE_FAILED"); return;
+                        }
+                        invalidateWork();
+                        phase = Phase.WAIT_POST;
+                        resetProbe();
+                        message(targetText() + ". Auf die aktualisierte Warenkorbmenge warten …", "Läuft");
+                        armDeadline();
+                        scheduleProbe(POLL_MS);
+                        return;
                     }
-                    String code = response.optString("code");
-                    if ("preview".equals(mode) && "PREVIEW_READY".equals(code)) {
-                        phase = Phase.PREVIEW;
-                        message(targetText() + ". Prüfe die grün umrandete Schaltfläche; NICHT im Shop antippen. Nur bei korrekter Ware den Runner-Klick bestätigen.", "Einen Klick bestätigen");
-                    } else if ("click".equals(mode) && "CLICK_DISPATCHED".equals(code)) {
-                        phase = Phase.VERIFY;
-                        message(targetText() + ". Kontrolliere im echten Warenkorb, ob jetzt genau " + (confirmed + 1) + " Packung(en) dieses Artikels enthalten sind.", "Menge bestätigen");
-                    } else stopRun("SCRIPT_RESULT_INVALID");
+                    if (!ok || quantity < 0 || quantity > 999 ||
+                        !("READ_ZERO_ADD_PRESENT".equals(code) || "READ_CART_INPUT".equals(code)) ||
+                        ((quantity == 0) != "READ_ZERO_ADD_PRESENT".equals(code))) {
+                        lastReadCode = code;
+                        stableCount = 0;
+                        if ("ACCOUNT_NOT_VERIFIED".equals(code) || "DIALOG_VISIBLE".equals(code)
+                            || "URL_NOT_EXACT".equals(code) || "INVALID_JOB".equals(code)) {
+                            stopRun(code); return;
+                        }
+                        scheduleProbe(POLL_MS); return;
+                    }
+                    handleRead(quantity, code);
                 } catch (Exception e) { stopRun("SCRIPT_RESULT_UNKNOWN"); }
             });
         } catch (Exception e) { stopRun("SCRIPT_ERROR"); }
     }
-    private void verifyAmount() {
-        if (!active || phase != Phase.VERIFY) return;
-        final Product p = PRODUCTS[index];
-        confirm("Menge im echten Warenkorb", p.name + " · " + p.pack + "\nSind jetzt genau " + (confirmed + 1) + " Packung(en) im Warenkorb? Bei Unsicherheit abbrechen und Stopp wählen.",
-            "Menge stimmt", () -> {
-                if (!active || phase != Phase.VERIFY) return;
-                confirmed++;
-                if (!log("USER_CONFIRMED SKU " + p.sku + " Menge " + confirmed)) { stopRun("RECEIPT_WRITE_FAILED"); return; }
-                if (confirmed == p.quantity) { index++; confirmed = 0; }
-                if (index == PRODUCTS.length) {
-                    phase = Phase.FINAL;
-                    message("Öffne den echten Warenkorb. Prüfe alle drei Varianten und Gesamtmengen. Andere Positionen bleiben unverändert.", "Gesamtwarenkorb bestätigen");
-                } else openProduct();
-            });
+
+    private String safeCode(String code) {
+        return code != null && code.matches("[A-Z0-9_]{1,80}") ? code : "SCRIPT_RESULT_INVALID";
     }
-    private void verifyFinal() {
-        if (!active || phase != Phase.FINAL) return;
-        confirm("Gesamtwarenkorb bestätigen",
-            "2 × Barilla 500 g\n1 × Barilla 1 kg\n3 × Naturaplan Vollmilch 1 l\n\nStimmen alle drei Mengen und Varianten im echten Coop-Warenkorb?",
-            "Warenkorb stimmt", () -> {
-                if (!active || phase != Phase.FINAL) return;
-                if (!log("USER_CONFIRMED_CART_READY (keine unabhängige automatische Verifikation)")) { stopRun("RECEIPT_WRITE_FAILED"); return; }
-                active = false; generation++; phase = Phase.IDLE;
-                prefs.edit().putBoolean("active", false).commit();
-                CookieManager.getInstance().flush();
-                message("Test durch Bedienperson bestätigt. Keine Bestellung ausgelöst. Testartikel kannst du bei Bedarf manuell entfernen.", "Neuen Test vorbereiten");
-            });
+
+    private void handleRead(int quantity, String code) {
+        lastReadCode = code;
+        if (phase == Phase.WAIT_POST) {
+            int before = plan.expected(index);
+            if (quantity == before) {
+                stableCount = 0;
+                scheduleProbe(POLL_MS); return;
+            }
+            if (quantity != before + 1) {
+                stopRun("POST_CLICK_UNEXPECTED_QUANTITY"); return;
+            }
+        }
+        if (stableValue == quantity) stableCount++;
+        else { stableValue = quantity; stableCount = 1; }
+        if (stableCount < 2) { scheduleProbe(POLL_MS); return; }
+        if (phase == Phase.WAIT_POST) {
+            if (!log("VISIBLE_AFTER_CLICK SKU " + PRODUCTS[index].sku + " Menge " + quantity)) {
+                stopRun("RECEIPT_WRITE_FAILED"); return;
+            }
+            // The same DOM might be optimistically updated. Re-load with no cache and read again.
+            beginRead(ReadKind.AFTER_RELOAD, index);
+            return;
+        }
+        Product p = PRODUCTS[index];
+        try {
+            if (!log(readKind.name() + " SKU " + p.sku + " Menge " + quantity + " / Ziel " + p.quantity + " [" + code + "]")) {
+                stopRun("RECEIPT_WRITE_FAILED"); return;
+            }
+            switch (readKind) {
+                case BASELINE:
+                    plan.recordBaseline(index, quantity);
+                    if (index + 1 < PRODUCTS.length) beginRead(ReadKind.BASELINE, index + 1);
+                    else next();
+                    break;
+                case PRE_CLICK:
+                    plan.claimClick(index, quantity);
+                    // Persist before potentially mutating. A timeout or process death never retries this click.
+                    if (!log("ATTEMPT " + plan.attempts() + " SKU " + p.sku + " Vorher " + quantity + " Erwartet " + (quantity + 1))) {
+                        stopRun("RECEIPT_WRITE_FAILED"); return;
+                    }
+                    invalidateWork();
+                    phase = Phase.CLICKING;
+                    message(targetText() + ". Fehlende Packung hinzufügen …", "Läuft");
+                    evaluate("click", quantity);
+                    break;
+                case AFTER_RELOAD:
+                    plan.verifyClick(index, quantity);
+                    if (!log("AUTO_CONFIRMED SKU " + p.sku + " Menge " + quantity + " nach Neuladen")) {
+                        stopRun("RECEIPT_WRITE_FAILED"); return;
+                    }
+                    next();
+                    break;
+                case FINAL:
+                    plan.verifyFinal(index, quantity);
+                    if (index + 1 < PRODUCTS.length) beginRead(ReadKind.FINAL, index + 1);
+                    else finishVerified();
+                    break;
+            }
+        } catch (IllegalStateException e) { stopRun(safeCode(e.getMessage())); }
     }
+
+    private void next() {
+        int i = plan.nextIndex();
+        if (i >= 0) beginRead(ReadKind.PRE_CLICK, i);
+        else {
+            plan.startFinal();
+            beginRead(ReadKind.FINAL, 0);
+        }
+    }
+
+    private void finishVerified() {
+        if (!plan.finished()) { stopRun("FINAL_MISMATCH"); return; }
+        if (!log("AUTO_PRODUCT_QUANTITIES_VERIFIED – 2 / 1 / 3; Produktseiten frisch geladen; separate Warenkorbseite nicht ausgelesen")) {
+            stopRun("RECEIPT_WRITE_FAILED"); return;
+        }
+        invalidateWork(); active = false; phase = Phase.IDLE;
+        prefs.edit().putBoolean("active", false).commit();
+        web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+        CookieManager.getInstance().flush();
+        message("Zielmengen automatisch geprüft: 2 / 1 / 3. " + plan.attempts()
+            + " Klick(s). Öffne zur unabhängigen Abnahme den echten Warenkorb. Keine Bestellung.", "Erneut prüfen / vorbereiten");
+    }
+
     private void stopRun(String code) {
-        generation++; token = null;
-        if (active) log("STOP " + code + " · Versuchte Klicks: " + attempts + " · Ausgang manuell prüfen.");
+        boolean wasActive = active;
+        invalidateWork();
+        if (wasActive) {
+            log("STOP " + safeCode(code) + " · Versuchte Klicks: "
+                + (plan == null ? 0 : plan.attempts()) + " · Ausgang manuell prüfen.");
+        }
         active = false; phase = Phase.STOPPED;
         prefs.edit().putBoolean("active", false).commit();
-        message("Test gestoppt: " + code + ". Prüfe den echten Warenkorb vor einem Neustart. Keine automatische Wiederholung.", "Neuen Test vorbereiten");
+        if (web != null && !rendererGone) {
+            web.stopLoading();
+            web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+        }
+        message("Test gestoppt: " + safeCode(code) + ". Prüfe den echten Warenkorb, bevor du erneut startest. Keine automatische Wiederholung.", "Neuen Test vorbereiten");
     }
+
     private boolean log(String line) {
         receipt += "\n" + Instant.now() + " " + line;
         return prefs.edit().putString("receipt", receipt).commit();
     }
+
     private void showReport() {
         String version = "unbekannt";
         if (Build.VERSION.SDK_INT >= 26) {
@@ -414,13 +559,16 @@ public final class MainActivity extends Activity {
                 clipboard.setPrimaryClip(ClipData.newPlainText("James Runner Prüfbericht", content));
             }).show();
     }
+    @Override protected void onPause() {
+        if (active) stopRun("APP_LEFT_FOREGROUND");
+        super.onPause();
+    }
     @Override protected void onStop() {
         CookieManager.getInstance().flush();
         super.onStop();
     }
     @Override protected void onDestroy() {
-        generation++;
-        handler.removeCallbacksAndMessages(null);
+        invalidateWork();
         if (active && !closingForLogin) {
             log("INTERRUPTED · Warenkorb vor Neustart prüfen.");
             // Leave the active flag set until the next launch acknowledges the interruption.
