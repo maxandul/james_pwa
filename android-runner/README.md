@@ -1,4 +1,4 @@
-# James Android Runner – Coop-Praxistest 0.3.2
+# James Android Runner – Coop-Praxistest 0.4.0
 
 Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
 Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
@@ -211,3 +211,59 @@ Die Regeln zum Lesen, Klicken, Verifizieren und erneuten Laden bleiben gleich.
 Der frühere Fehlerseiten-Befund (alle Diagnosewerte null) ist damit nicht als
 behoben nachgewiesen. Zuerst den Nur-Lese-Test auf dem Tablet wiederholen,
 danach einen normalen James-Auftrag ausführen und den echten Warenkorb prüfen.
+
+## 0.4.0: grössere, weiterhin begrenzte Aufträge
+
+Der Stand 0.3.2 ist praktisch abgenommen und unverändert archiviert.
+Version 0.4.0 erweitert die Begrenzung auf 12 unterschiedliche Coop-SKUs,
+8 Packungen je SKU, 30 Packungen insgesamt. Dies gilt für die neue serverseitige
+Runner-Logik und den Android-Parser, nicht für den Browserbase-Test. Alte Runner
+erhalten grosse Aufträge nicht; Claim verweigert ohne die explizite
+Fähigkeitskennung. Kleine Aufträge funktionieren weiterhin mit API v1.
+Für grössere Aufträge muss auch James auf den neuen Stand gebracht werden.
+Keine Datenbankmigration, keine Änderung des Gerätezugangscodes.
+
+Alle Zielmengen sind Gesamtmengen. Vor dem ersten Klick werden alle
+Ausgangsbestände gelesen; vorhandene Packungen zählen mit. Ein Überbestand
+stoppt ohne Entfernung. Je nach Ausgang wird die Zahl tatsächlich fehlender
+Packungen protokolliert. Für direkt aufeinanderfolgende Klicks derselben SKU
+wird die bereits frisch neu geladene, stabile Mengenprüfung unmittelbar
+wiederverwendet. Der Klick-Guard prüft die Menge und Identität nochmals
+atomar. Kein zweiter Klick bei unklarem Ausgang. Eine unklare Produktseite
+bzw. Lesetimeout nach Neuladen kann genau einmal lesend neu geladen werden.
+Während eines aktiven Laufs bleibt der Bildschirm eingeschaltet. Verlassen
+der App unterbricht wie zuvor; kein Hintergrunddienst und kein Auto-Retry
+einer Mutation.
+
+### Separate Warenkorbseitenprüfung (Pilot, noch nicht live abgenommen)
+
+Nach einem erfolgreich auf den Produktseiten verifizierten Auftrag speichert
+der Runner lokal nur dessen exakte SKU, Produktname, Packung und Zielmenge.
+Der bisherige API-Ergebnisbericht bleibt kompatibel und bedeutet weiterhin
+ausschliesslich Produktseitenverifikation. Öffne danach im Runner den
+vollständigen Coop-Warenkorb (nicht die Miniansicht), tippe auf
+«Warenkorb prüfen» (bei Bedarf horizontale Buttonleiste verschieben).
+Die Prüfung liest die sichtbare Seite ausschliesslich, ohne zu klicken.
+Zwei übereinstimmende exakte Zuordnungen im Abstand von fünf Sekunden sind
+für AUTO_CART_PAGE_QUANTITIES_VERIFIED nötig. Andere Produkte bleiben
+unberührt; die App exportiert keine Namen anderer Produkte, HTML oder
+Kontodaten. Die akzeptierten Pfade, Warenkorbzeilen- und Mengenmarker sind
+konservative Testhypothesen, noch nicht mit dem echten angemeldeten DOM
+abgenommen. Unbekannte Struktur wird nicht als Erfolg gewertet.
+Der Prüfbericht enthält einen Fehlercode und nur begrenzte numerische
+Kennzahlen M (Warenkorbbereiche), R (markierte Zeilen), L (Ziellinks),
+T (eindeutig identifizierte Zielzeilen), Q (Mengenfeldkandidaten).
+Bei unklarer Prüfung muss der Nutzer den echten Warenkorb manuell abgleichen.
+Kein Checkout, keine Bestellung, kein Entfernen von Artikeln.
+
+### Nächste Tablet-Abnahme
+
+1. Update ohne Deinstallation. Mit der unveränderten API kann ein kleiner
+   neuer Auftrag mit denselben Gesamtzielmengen (0 Klicks) geprüft werden.
+2. Test einer zusätzlichen fehlenden Packung und der separaten Warenkorbseite.
+3. Erst nach Freigabe/Bereitstellung des neuen James-API-Stands einen
+   gemischten Auftrag mit mehr als drei Positionen testen; vorerst kleine
+   Mengen und mehrere unterschiedliche Artikel, bestehende und fehlende.
+4. Echten Warenkorb und James-Status unabhängig bestätigen. Wenn die
+   Warenkorbseitenprüfung nicht greift, nur ihren Prüfbericht übermitteln;
+   keine DOM-Annahmen als nachgewiesene Kompatibilität behandeln.
