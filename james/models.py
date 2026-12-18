@@ -427,3 +427,39 @@ class ShopBrowser(db.Model):
         db.CheckConstraint(
         "state IN ('idle','queued','creating','active','closing','forgetting','error')",
         name='shop_browser_state'),)
+
+
+class RunnerDevice(db.Model):
+    """Revocable, purpose-limited Android Runner credential; never store raw token."""
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    auth_version = db.Column(db.Integer, nullable=False)
+    token_digest = db.Column(db.String(64), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    revoked_at = db.Column(db.DateTime)
+
+
+class RunnerJob(db.Model):
+    """A frozen, explicitly authorized subset of an existing Coop purchase plan."""
+    id = db.Column(db.String(36), primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False, index=True)
+    device_id = db.Column(db.Integer, db.ForeignKey('runner_device.id'), nullable=False)
+    plan_id = db.Column(db.Integer, db.ForeignKey('purchase_plan.id'), nullable=False, unique=True)
+    targets = db.Column(db.JSON, nullable=False)
+    state = db.Column(db.String(16), nullable=False)
+    result = db.Column(db.JSON)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    claimed_at = db.Column(db.DateTime)
+    finished_at = db.Column(db.DateTime)
+    reviewed_at = db.Column(db.DateTime)
+    version = db.Column(db.Integer, nullable=False, default=1)
+    plan = db.relationship(PurchasePlan)
+    __mapper_args__ = {'version_id_col': version}
+    __table_args__ = (
+        db.CheckConstraint("state IN ('queued','running','verified','stopped','cancelled','reviewed')", name='runner_job_state'),
+        db.Index('runner_one_unresolved_job', 'household_id', unique=True,
+                 sqlite_where=db.text("state IN ('queued','running','stopped')"),
+                 postgresql_where=db.text("state IN ('queued','running','stopped')")),
+    )
