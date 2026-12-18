@@ -55,7 +55,7 @@
     const headings = all(root, 'h1,h2,[role="heading"]').filter(e => norm(e.innerText) === p.name);
     if (headings.length !== 1) return fail('PRODUCT_NAME_NOT_EXACT');
     const parts = p.pack.split(' ');
-    if (parts.length !== 2 || !/^\d+$/.test(parts[0]) || !/^(g|kg|l)$/.test(parts[1])) return fail('INVALID_PACK');
+    if (parts.length !== 2 || !/^\d+$/.test(parts[0]) || !/^(g|kg|l|ml|cl)$/.test(parts[1])) return fail('INVALID_PACK');
     const pattern = new RegExp('(^|[^0-9.,])' + parts[0] + '\\s*' + parts[1] + '(?![\\w])', 'i');
     const packVisible = all(root, 'span,p,div,dd,dt,strong,small,li').some(el => {
       const text = norm(el.innerText);
