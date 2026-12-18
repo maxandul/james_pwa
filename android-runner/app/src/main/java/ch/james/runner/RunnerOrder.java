@@ -31,7 +31,7 @@ final class RunnerOrder {
         if (!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
             || !Instant.parse(expires).isAfter(Instant.now())) throw new IllegalArgumentException("INVALID_JOB");
         JSONArray list=json.getJSONArray("targets");
-        if (list.length()<1 || list.length()>3) throw new IllegalArgumentException("INVALID_JOB");
+        if (list.length()<1 || list.length()>RunnerPlan.MAX_PRODUCTS) throw new IllegalArgumentException("INVALID_JOB");
         Product[] products=new Product[list.length()];
         HashSet<String> seen=new HashSet<>();
         int total=0;
@@ -46,14 +46,14 @@ final class RunnerOrder {
             URI u=new URI(url);
             if (!sku.matches("[0-9]{7}") || !seen.add(sku) || name.length()<1 || name.length()>160
                 || !name.equals(name.trim()) || name.codePoints().anyMatch(c->c<32)
-                || !pack.matches("[1-9][0-9]{0,4} (g|kg|l|ml|cl)") || q<1 || q>3
+                || !pack.matches("[1-9][0-9]{0,4} (g|kg|l|ml|cl)") || q<1 || q>RunnerPlan.MAX_PER_PRODUCT
                 || url.length()>500 || !"https".equals(u.getScheme()) || !"www.coop.ch".equals(u.getHost())
                 || u.getPort()!=-1 || u.getUserInfo()!=null || u.getQuery()!=null || u.getFragment()!=null
                 || !u.getRawPath().matches("/de/.+/p/"+sku+"/?")) throw new IllegalArgumentException("INVALID_JOB");
             products[i]=new Product(sku,name,pack,q,url);
             total+=q;
         }
-        if (total>6) throw new IllegalArgumentException("INVALID_JOB");
+        if (total>RunnerPlan.MAX_TOTAL) throw new IllegalArgumentException("INVALID_JOB");
         return new RunnerOrder(id,expires,products);
     }
     private static String strictString(JSONObject json, String key) throws Exception {
