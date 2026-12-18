@@ -10,7 +10,8 @@ function fixture(options={}) {
   const {url='https://www.coop.ch/de/cart',targets=[product],quantity=3,wrongTitle=false,wrongPack=false,
     wrongSku=false,unmarked=false,missingRow=false,duplicate=false,outside=false,hidden=false,
     unknownLabel=false,extraQuantity=false,wrongId=false,dialog=false,login=false,unrelated=true,
-    conflict=false,notReady=false,noHeading=false}=options;
+    conflict=false,notReady=false,noHeading=false, noLink=false,noId=false,childId=false,
+    queryLink=false,hiddenLink=false,conflictingChild=false,outsideId=false}=options;
   function node(tag,innerText='',attrs={}) {
     return {tagName:tag.toUpperCase(),nodeType:1,innerText,attrs,isConnected:true,style:{},children:[],parentElement:null,
       getAttribute(k){return Object.hasOwn(this.attrs,k)?this.attrs[k]:null},
@@ -36,9 +37,16 @@ function fixture(options={}) {
   const main=body.append(node('main'));
   if(!noHeading)main.append(node('h1','Warenkorb'));
   const row=(p,q,opts={})=>{
-    const e=main.append(node('div','',opts.unmarked?{}:{'data-cart-item':'','data-productid':opts.wrongId?'9999999':p.sku}));
+    const e=main.append(node('div','',opts.unmarked?{}:{'data-cart-item':'',
+      ...(opts.noId||opts.childId?{}:{'data-productid':opts.wrongId?'9999999':p.sku})}));
     const sku=opts.wrongSku?'9999999':p.sku;
-    e.append(node('a',opts.wrongTitle?'Falscher Artikel':p.name,{href:'/de/p/'+sku}));
+    const title=opts.wrongTitle?'Falscher Artikel':p.name;
+    const titleNode=e.append(node(opts.noLink?'span':'a',title,{
+      ...(opts.noLink?{}:{href:'/de/p/'+sku+(opts.queryLink?'?tracking=1':'')}),
+      ...(opts.childId?{'data-product-id':p.sku}:{})
+    }));
+    if(opts.hiddenLink) {titleNode.hidden=true; e.append(node('span',title));}
+    if(opts.conflictingChild)e.append(node('span','',{'data-product-id':'9999999'}));
     e.append(node('span',opts.wrongPack?'900 g':p.pack));
     const f=e.append(node('input','',{type:'number',...(opts.unknownLabel?{}:{'aria-label':'Anzahl im Warenkorb'}),...(opts.conflict?{'aria-valuenow':'99'}:{})}));
     f.value=String(q);
@@ -46,9 +54,10 @@ function fixture(options={}) {
     e.hidden=!!opts.hidden;
     return e;
   };
-  if(!missingRow)row(product,quantity,{wrongTitle,wrongPack,wrongSku,unmarked,hidden,unknownLabel,extraQuantity,wrongId,conflict});
+  if(!missingRow)row(product,quantity,{wrongTitle,wrongPack,wrongSku,unmarked,hidden,unknownLabel,extraQuantity,wrongId,conflict,noLink,noId,childId,queryLink,hiddenLink,conflictingChild});
   if(duplicate)row(product,quantity);
   if(outside)main.append(node('a',product.name,{href:'/de/p/'+product.sku}));
+  if(outsideId)main.append(node('span',product.name,{'data-product-id':product.sku}));
   if(targets.some(t=>t.sku===other.sku))row(other,1);
   if(unrelated)row({sku:'9999998',name:'Anderer Artikel',pack:'200 g'},7);
   const document={readyState:notReady?'loading':'complete',querySelectorAll:s=>body.querySelectorAll(s),getElementById:()=>null};
@@ -72,7 +81,7 @@ test('no false verification from unsupported page, missing identity, ambiguity, 
     [{noHeading:true},'CART_SCOPE_UNKNOWN'],[{notReady:true},'CART_PAGE_NOT_READY'],
     [{unmarked:true},'CART_ITEM_SCOPE_UNKNOWN'],[{missingRow:true},'CART_ITEM_SCOPE_UNKNOWN'],
     [{duplicate:true},'CART_ITEM_SCOPE_UNKNOWN'],[{outside:true},'CART_ITEM_SCOPE_UNKNOWN'],
-    [{hidden:true},'CART_ITEM_SCOPE_UNKNOWN'],[{wrongSku:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{hidden:true},'CART_ITEM_SCOPE_UNKNOWN'],[{wrongSku:true},'CART_ITEM_ID_CONFLICT'],
     [{wrongId:true},'CART_ITEM_ID_CONFLICT'],[{wrongTitle:true},'CART_ITEM_NAME_UNKNOWN'],
     [{wrongPack:true},'CART_ITEM_PACK_UNKNOWN'],[{unknownLabel:true},'CART_QUANTITY_LABEL_UNKNOWN'],
     [{extraQuantity:true},'CART_QUANTITY_UNKNOWN'],[{conflict:true},'CART_QUANTITY_CONFLICT']
@@ -84,5 +93,32 @@ test('no false verification from unsupported page, missing identity, ambiguity, 
 test('bounded targets and numbers only; no unknown product or malformed target accepted',()=>{
   assert.equal(fixture({targets:[product,product]}).code,'CART_TARGETS_INVALID');
   assert.equal(fixture({targets:[{...product,quantity:9}]}).code,'CART_TARGETS_INVALID');
-  assert.match(fixture({missingRow:true}).diagnostic,/^M=\d{1,2},R=\d{1,2},L=\d{1,2},T=\d{1,2},Q=\d{1,2}$/);
+  assert.match(fixture({missingRow:true}).diagnostic,/^M=\d{1,2},R=\d{1,2},L=\d{1,2},T=\d{1,2},Q=\d{1,2},I=\d{1,2},J=\d{1,2},H=\d{1,2},U=\d{1,2},N=\d{1,2},P=\d{1,2},W=\d{1,2},F=\d{1,2}$/);
+});
+
+test('explicit SKU attributes provide identity without product links; conflicts and ambiguous scopes stop',()=>{
+  for(const options of [{noLink:true},{noLink:true,childId:true},{queryLink:true}]){
+    assert.equal(fixture(options).code,'CART_MATCH',JSON.stringify(options));
+  }
+  for(const [options,code] of [
+    [{noLink:true,noId:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{queryLink:true,noId:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{hiddenLink:true,noId:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{noLink:true,wrongId:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{noLink:true,conflictingChild:true},'CART_ITEM_ID_CONFLICT'],
+    [{noLink:true,outsideId:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{noLink:true,wrongTitle:true},'CART_ITEM_NAME_UNKNOWN'],
+    [{noLink:true,wrongPack:true},'CART_ITEM_PACK_UNKNOWN'],
+    [{noLink:true,unknownLabel:true},'CART_QUANTITY_LABEL_UNKNOWN']
+  ]){
+    const r=fixture(options);assert.equal(r.ok,false,JSON.stringify(options));assert.equal(r.code,code,JSON.stringify(options));
+    assert.equal(Object.hasOwn(r,'quantities'),false);
+  }
+});
+test('diagnostics distinguish missing link from ID and quantity candidates without exposing their content',()=>{
+  const r=fixture({noLink:true,noId:true,unrelated:false});
+  assert.equal(r.diagnostic,'M=1,R=1,L=0,T=0,Q=0,I=0,J=0,H=0,U=0,N=1,P=1,W=1,F=1');
+  assert.match(fixture({queryLink:true,noId:true,unrelated:false}).diagnostic,/,H=1,U=1,/);
+  assert.match(fixture({hiddenLink:true,noId:true,unrelated:false}).diagnostic,/,H=0,U=1,/);
+  assert.equal(JSON.stringify(r).includes(product.name),false);
 });
