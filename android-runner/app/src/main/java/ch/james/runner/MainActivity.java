@@ -60,6 +60,7 @@ public final class MainActivity extends Activity {
     };
     private Product[] products = TEST_PRODUCTS;
     private RunnerOrder remoteOrder;
+    private boolean diagnoseOnly;
     private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
     private boolean apiBusy, resumed, destroyed;
     private Button connectButton, fetchButton, resultButton, resolveButton;
@@ -129,7 +130,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner 0.3.0 · Coop", 20);
+        TextView title = label("James Runner 0.3.1 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -355,24 +356,37 @@ public final class MainActivity extends Activity {
             message("Der lokale Coop-Adapter fehlt.", "Test nicht verfügbar");
             return;
         }
-        confirm("Lokalen Warenkorbtest starten",
-            "Bestätige das richtige, aktuell angemeldete Coop-Konto.\n\nZielmengen im echten Warenkorb:\n"
-            + targetsText(TEST_PRODUCTS) + "\n\nNur fehlende Packungen ergänzen. Kein Checkout, keine Bestellung.",
-            "Zielmengen vorbereiten", () -> beginRun(TEST_PRODUCTS, null));
+        new AlertDialog.Builder(this).setTitle("Lokalen Warenkorbtest starten")
+            .setMessage("Bestätige das richtige, aktuell angemeldete Coop-Konto.\n\n"
+                + "Nur Spaghetti prüfen: Produktseite und Menge lesen, ohne Warenkorbklicks.\n\n"
+                + "Alternativ Zielmengen vorbereiten:\n" + targetsText(TEST_PRODUCTS)
+                + "\n\nNur fehlende Packungen ergänzen. Kein Checkout, keine Bestellung.")
+            .setNegativeButton("Abbrechen", null)
+            .setNeutralButton("Nur Spaghetti prüfen", (d,w) -> {
+                Product p = TEST_PRODUCTS[0];
+                beginRun(new Product[]{new Product(p.sku,p.name,p.pack,1,p.url)}, null, true);
+            })
+            .setPositiveButton("Zielmengen vorbereiten", (d,w) -> beginRun(TEST_PRODUCTS, null)).show();
     }
 
     private void beginRun(Product[] list, RunnerOrder job) {
-        if (active || apiBusy || rendererGone || !resumed || !canStart || script == null) {
+        beginRun(list, job, false);
+    }
+
+    private void beginRun(Product[] list, RunnerOrder job, boolean readOnly) {
+        if (active || apiBusy || rendererGone || !resumed || !canStart || script == null
+            || (readOnly && (job != null || unresolved()))) {
             message("Auftrag nicht gestartet. Bitte in James den Status prüfen.", idleAction());
             return;
         }
-        products = list.clone(); remoteOrder = job;
+        products = list.clone(); remoteOrder = job; diagnoseOnly = readOnly;
         plan = new RunnerPlan(Arrays.stream(products).mapToInt(p -> p.quantity).toArray());
         active = true; generation++;
-        receipt = "James Runner 0.3.0\n" + Instant.now() + " TEST_STARTED "
+        receipt = "James Runner 0.3.1\n" + Instant.now() + (readOnly ? " DIAGNOSIS_STARTED " : " TEST_STARTED ")
             + (job==null ? UUID.randomUUID().toString() : job.id)
-            + "\nKonto durch Bedienperson bestätigt. Zielmengen: " + totalsText() + "."
-            + (job==null ? "\nLOKALER_TEST" : "\nJAMES_AUFTRAG");
+            + (readOnly ? "\nKonto durch Bedienperson bestätigt. Nur lesen, keine Warenkorbänderung."
+                : "\nKonto durch Bedienperson bestätigt. Zielmengen: " + totalsText() + "."
+                    + (job==null ? "\nLOKALER_TEST" : "\nJAMES_AUFTRAG"));
         if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
             stopRun("RECEIPT_WRITE_FAILED"); return;
         }
@@ -382,6 +396,7 @@ public final class MainActivity extends Activity {
 
     private String targetText() {
         Product p = products[index];
+        if (diagnoseOnly) return p.name + " · " + p.pack + " · Nur lesen";
         return "Artikel " + (index + 1) + "/" + products.length + " · " + p.name + " · " + p.pack + " · Ziel " + p.quantity;
     }
 
@@ -615,6 +630,9 @@ public final class MainActivity extends Activity {
 
     private void evaluate(String mode, int expectedBefore) {
         if (!active || evalInFlight) return;
+        if (diagnoseOnly && !"read".equals(mode)) {
+            stopRun("DIAGNOSIS_READ_ONLY"); return;
+        }
         final int epoch = generation;
         final int call = ++evaluation;
         final Product p = products[index];
@@ -636,9 +654,11 @@ public final class MainActivity extends Activity {
                     String code = safeCode(response.optString("code", "SCRIPT_RESULT_INVALID"));
                     boolean ok = response.optBoolean("ok");
                     String diagnostic = response.optString("diagnostic", "");
-                    // Accept only bounded, numeric counters from the product's local stepper.
-                    if (!diagnostic.matches("W=[0-9]{1,2},L=[0-9]{1,2},A=[0-9]{1,2},O=[0-9]{1,2},P=[0-9]{1,2},M=[0-9]{1,2},B=[0-9]{1,2},C=[01],S=[01],F=[01],V=[0-9]{1,2}"))
-                        diagnostic = "";
+                    // Accept only the two fixed numeric schemas. Never persist raw DOM data.
+                    boolean scopeDiagnostic = "PRODUCT_SCOPE_UNKNOWN".equals(code) && diagnostic.matches(
+                        "R=[0-9]{1,2},E=[0-9]{1,2},V=[0-9]{1,2},I=[0-9]{1,2},J=[0-9]{1,2},B=[0-9]{1,2},H=[0-9]{1,2},A=[0-9]{1,2},D=[0-9]{1,2},Z=[0-9]{1,2},K=[0-9]{1,2}");
+                    boolean quantityDiagnostic = diagnostic.matches("W=[0-9]{1,2},L=[0-9]{1,2},A=[0-9]{1,2},O=[0-9]{1,2},P=[0-9]{1,2},M=[0-9]{1,2},B=[0-9]{1,2},C=[01],S=[01],F=[01],V=[0-9]{1,2}");
+                    if (!scopeDiagnostic && !quantityDiagnostic) diagnostic = "";
                     Object raw = response.opt("quantity");
                     int quantity = raw instanceof Number && ((Number)raw).doubleValue() == ((Number)raw).intValue()
                         ? ((Number)raw).intValue() : -1;
@@ -707,6 +727,18 @@ public final class MainActivity extends Activity {
             scheduleProbe(POLL_MS);
             return;
         }
+        if (diagnoseOnly) {
+            // This path finishes after the stable read, without advancing the plan.
+            if (!log("DIAGNOSIS_READ_ONLY SKU " + products[index].sku + " Menge " + quantity
+                + " [" + code + "] – 0 Klicks")) {
+                stopRun("RECEIPT_WRITE_FAILED"); return;
+            }
+            invalidateWork(); active = false; phase = Phase.IDLE;
+            prefs.edit().putBoolean("active", false).commit();
+            web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+            message("Produkt und Menge erkannt: " + quantity + ". 0 Klicks. Bitte Prüfbericht kopieren.", idleAction());
+            return;
+        }
         if (post) {
             if (!log("VISIBLE_AFTER_CLICK SKU " + products[index].sku + " Menge " + quantity
                 + " – stabil seit mindestens " + (POST_CLICK_SETTLE_MS / 1000) + " Sekunden")) {
@@ -757,6 +789,7 @@ public final class MainActivity extends Activity {
     }
 
     private void next() {
+        if (diagnoseOnly) { stopRun("DIAGNOSIS_READ_ONLY"); return; }
         int i = plan.nextIndex();
         if (i >= 0) beginRead(ReadKind.PRE_CLICK, i);
         else {
