@@ -124,7 +124,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner 0.2.1 · Coop", 20);
+        TextView title = label("James Runner 0.2.2 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -316,7 +316,7 @@ public final class MainActivity extends Activity {
             "Zielmengen vorbereiten", () -> {
                 plan = new RunnerPlan(Arrays.stream(PRODUCTS).mapToInt(p -> p.quantity).toArray());
                 active = true; generation++;
-                receipt = "James Runner 0.2.1\n" + Instant.now() + " TEST_STARTED " + UUID.randomUUID()
+                receipt = "James Runner 0.2.2\n" + Instant.now() + " TEST_STARTED " + UUID.randomUUID()
                     + "\nKonto durch Bedienperson bestätigt. Zielmengen: 2 / 1 / 3.";
                 if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
                     stopRun("RECEIPT_WRITE_FAILED"); return;
@@ -388,8 +388,9 @@ public final class MainActivity extends Activity {
         stopRun("READ_TIMEOUT_" + readStage() + "_" + lastReadCode);
     }
 
-    private boolean noteProbe(String code, int quantity) {
-        String state = code + (quantity >= 0 ? " Menge " + quantity : "");
+    private boolean noteProbe(String code, int quantity, String diagnostic) {
+        String state = code + (quantity >= 0 ? " Menge " + quantity : "")
+            + (diagnostic.isEmpty() ? "" : " [" + diagnostic + "]");
         if (state.equals(lastProbeState)) return true;
         lastProbeState = state;
         if (probeLogCount >= 10) return true;
@@ -440,11 +441,18 @@ public final class MainActivity extends Activity {
                     JSONObject response = new JSONObject(value);
                     String code = safeCode(response.optString("code", "SCRIPT_RESULT_INVALID"));
                     boolean ok = response.optBoolean("ok");
+                    String diagnostic = response.optString("diagnostic", "");
+                    // Accept only bounded, numeric counters from the product's local stepper.
+                    if (!diagnostic.matches("W=[0-9]{1,2},L=[0-9]{1,2},A=[0-9]{1,2},O=[0-9]{1,2},P=[0-9]{1,2},M=[0-9]{1,2},B=[0-9]{1,2},C=[01],S=[01],F=[01],V=[0-9]{1,2}"))
+                        diagnostic = "";
                     Object raw = response.opt("quantity");
                     int quantity = raw instanceof Number && ((Number)raw).doubleValue() == ((Number)raw).intValue()
                         ? ((Number)raw).intValue() : -1;
                     if ("click".equals(mode)) {
                         if (!ok || !"CLICK_DISPATCHED".equals(code) || quantity != expectedBefore) {
+                            if (!diagnostic.isEmpty() && !log("CLICK_DIAGNOSTIC SKU " + p.sku + " [" + diagnostic + "]")) {
+                                stopRun("RECEIPT_WRITE_FAILED"); return;
+                            }
                             stopRun("CLICK_NOT_ACKNOWLEDGED_" + code); return;
                         }
                         if (!log("CLICK_DISPATCHED SKU " + p.sku + " – keine Mengenbestätigung")) {
@@ -459,11 +467,11 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     if (!ok || quantity < 0 || quantity > 999 ||
-                        !("READ_ZERO_ADD_PRESENT".equals(code) || "READ_CART_INPUT".equals(code)) ||
+                        !("READ_ZERO_ADD_PRESENT".equals(code) || "READ_CART_INPUT".equals(code) || "READ_CART_STEPPER".equals(code)) ||
                         ((quantity == 0) != "READ_ZERO_ADD_PRESENT".equals(code))) {
                         lastReadCode = code;
                         stable.reset();
-                        if (!noteProbe(code, -1)) return;
+                        if (!noteProbe(code, -1, diagnostic)) return;
                         if ("ACCOUNT_NOT_VERIFIED".equals(code) || "DIALOG_VISIBLE".equals(code)
                             || "URL_NOT_EXACT".equals(code) || "INVALID_JOB".equals(code)) {
                             stopRun(code); return;
@@ -483,7 +491,7 @@ public final class MainActivity extends Activity {
 
     private void handleRead(int quantity, String code) {
         lastReadCode = code;
-        if (!noteProbe(code, quantity)) return;
+        if (!noteProbe(code, quantity, "")) return;
         boolean post = phase == Phase.WAIT_POST;
         boolean reloaded = phase == Phase.READING && readKind == ReadKind.AFTER_RELOAD;
         if (post || reloaded) {
