@@ -43,47 +43,81 @@
     const mains=all(document,'main,[role="main"]').filter(e=>all(e,'h1,h2,[role="heading"]').filter(h=>heading.test(norm(h.innerText))).length===1);
     const marker='[data-cart-item],[data-basket-item],[data-testauto="cart-item"],[data-testauto="basket-item"],[data-testauto="cartitem"],[data-testauto="basketitem"]';
     const rows=mains.length===1 ? all(mains[0],marker) : [];
-    const skuLink=e=>{
+    const skuLink=(e,strict=true)=>{
       try {
         const v=new URL(e.getAttribute('href'),u);
         if(v.protocol==='https:'&&['coop.ch','www.coop.ch'].includes(v.hostname)&&
-           (!v.port||v.port==='443')&&!v.username&&!v.password&&!v.search&&!v.hash)
+           (!v.port||v.port==='443')&&!v.username&&!v.password&&(!strict||(!v.search&&!v.hash)))
           return (v.pathname.match(/\/p\/(\d{7})\/?$/)||[])[1]||'';
       } catch(_) {}
       return '';
     };
-    const links=mains.length===1 ? all(mains[0],'a[href]').filter(e=>targets.some(t=>skuLink(e)===t.sku)) : [];
+    const main=mains.length===1?mains[0]:null;
+    const visibleLinks=main?all(main,'a[href]'):[];
+    const links=visibleLinks.filter(e=>targets.some(t=>skuLink(e)===t.sku));
+    const idSelector='[data-productid],[data-product-id]';
+    const ids=e=>[e.getAttribute('data-productid'),e.getAttribute('data-product-id')].filter(x=>x!==null);
+    const idNodes=main?all(main,idSelector):[];
+    const nameMatches=(row,p)=>all(row,'a,h2,h3,span,strong,p,div,[role="heading"]')
+      .some(e=>norm(e.innerText)===p.name);
+    const packMatches=(row,p)=>{
+      const parts=p.pack.split(' ');
+      const pack=new RegExp('(^|[^0-9.,])'+parts[0]+'\\s*'+parts[1]+'(?![\\w])','i');
+      return all(row,'span,p,div,dd,dt,strong,small,li').some(e=>{
+        const t=norm(e.innerText);return t.length<=60&&pack.test(t);
+      });
+    };
+    const label=/^(?:Anzahl|Menge|Stückzahl) im Warenkorb(?:\s*:\s*([1-9]\d{0,2}))?$/i;
+    const widgets=row=>all(row,'input,[role="spinbutton"]').filter(e=>labels(e).some(x=>label.test(x))||
+      e.getAttribute('type')==='number'||e.getAttribute('role')==='spinbutton'||
+      /^(numeric|decimal)$/i.test(norm(e.getAttribute('inputmode')))||/^\d+$/.test(String(e.value)));
+    // Numeric diagnostic of the *current target*, never arbitrary cart contents.
+    // Links with query/hash and hidden links are diagnostic only, not proof.
     const cap=n=>Math.min(n,99);
-    let recognized=0, quantityFields=0;
-    const diag=()=>['M='+cap(mains.length),'R='+cap(rows.length),'L='+cap(links.length),
-      'T='+cap(recognized),'Q='+cap(quantityFields)].join(',');
+    let recognized=0, quantityFields=0, probeTarget=targets[0];
+    const diag=()=>{
+      const p=probeTarget;
+      const named=rows.filter(row=>nameMatches(row,p));
+      const packed=named.filter(row=>packMatches(row,p));
+      const candidateFields=[...new Set(packed.flatMap(widgets))];
+      return ['M='+cap(mains.length),'R='+cap(rows.length),'L='+cap(links.length),
+        'T='+cap(recognized),'Q='+cap(quantityFields),
+        'I='+cap(rows.filter(r=>ids(r).includes(p.sku)).length),
+        'J='+cap(idNodes.filter(e=>ids(e).includes(p.sku)).length),
+        'H='+cap(visibleLinks.filter(e=>skuLink(e,false)===p.sku).length),
+        'U='+cap(main?Array.from(main.querySelectorAll('a[href]')).filter(e=>skuLink(e,false)===p.sku).length:0),
+        'N='+cap(named.length),'P='+cap(packed.length),'W='+cap(candidateFields.length),
+        'F='+cap(candidateFields.filter(e=>labels(e).some(x=>label.test(x))).length)].join(',');
+    };
     const bad=code=>({ok:false,code,diagnostic:diag()});
     if(mains.length!==1||!rows.length) return bad('CART_SCOPE_UNKNOWN');
     const quantities=[];
     for(const p of targets) {
+      probeTarget=p;
       const exactLinks=links.filter(a=>skuLink(a)===p.sku);
-      // All occurrences of the target's exact product link in the cart scope
-      // must belong to exactly one identified row. Ignore other products.
-      const matches=rows.filter(row=>exactLinks.some(a=>row.contains(a)));
-      if(matches.length!==1 || !exactLinks.length || !exactLinks.every(a=>matches[0].contains(a)))
+      const exactIds=idNodes.filter(e=>ids(e).includes(p.sku));
+      // Require a unique marked, visible cart row with explicit product identity.
+      // Exact SKU attributes are an alternative when a shop renders no product
+      // link. Neither title, pack, row position nor a numeric cart-line ID is
+      // sufficient by itself. All visible identity evidence must agree.
+      const evidence=[...exactLinks,...exactIds];
+      const matches=rows.filter(row=>evidence.some(e=>row.contains(e)));
+      if(matches.length!==1 || !evidence.length || !evidence.every(e=>matches[0].contains(e)))
         return bad('CART_ITEM_SCOPE_UNKNOWN');
       const row=matches[0];
       if(rows.some(other=>other!==row && (other.contains(row)||row.contains(other))))
         return bad('CART_ITEM_SCOPE_UNKNOWN');
-      const ids=[row.getAttribute('data-productid'),row.getAttribute('data-product-id')].filter(x=>x!==null);
-      if(ids.some(x=>x!==p.sku)||all(row,'a[href]').some(a=>skuLink(a)&&skuLink(a)!==p.sku))
+      if([row,...Array.from(row.querySelectorAll(idSelector))].flatMap(ids).some(x=>x!==p.sku)||
+         all(row,'a[href]').some(a=>skuLink(a,false)&&skuLink(a,false)!==p.sku))
         return bad('CART_ITEM_ID_CONFLICT');
-      if(!all(row,'a,h2,h3,span,strong,[role="heading"]').some(e=>norm(e.innerText)===p.name))
-        return bad('CART_ITEM_NAME_UNKNOWN');
-      const parts=p.pack.split(' ');
-      const pack=new RegExp('(^|[^0-9.,])'+parts[0]+'\\s*'+parts[1]+'(?![\\w])','i');
-      if(!all(row,'span,p,div,dd,dt,strong,small,li').some(e=>{
-        const t=norm(e.innerText);return t.length<=60&&pack.test(t);
-      })) return bad('CART_ITEM_PACK_UNKNOWN');
+      // A visible product link with query/hash cannot establish identity, but
+      // an independently identified row must not disagree with any such link.
+      if(visibleLinks.some(a=>skuLink(a,false)===p.sku&&!row.contains(a)))
+        return bad('CART_ITEM_SCOPE_UNKNOWN');
+      if(!nameMatches(row,p)) return bad('CART_ITEM_NAME_UNKNOWN');
+      if(!packMatches(row,p)) return bad('CART_ITEM_PACK_UNKNOWN');
       recognized++;
-      const fields=all(row,'input,[role="spinbutton"]');
-      const label=/^(?:Anzahl|Menge|Stückzahl) im Warenkorb(?:\s*:\s*([1-9]\d{0,2}))?$/i;
-      const candidates=fields.filter(e=>labels(e).some(x=>label.test(x))||e.getAttribute('type')==='number'||e.getAttribute('role')==='spinbutton'||/^\d+$/.test(String(e.value)));
+      const candidates=widgets(row);
       quantityFields+=candidates.length;
       if(candidates.length!==1) return bad('CART_QUANTITY_UNKNOWN');
       const field=candidates[0], matchesLabel=labels(field).map(x=>x.match(label)).filter(Boolean);
