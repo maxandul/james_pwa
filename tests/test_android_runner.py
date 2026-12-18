@@ -135,3 +135,49 @@ def test_auth_version_and_feature_switch(setup):
         user.auth_version+=1
         db.session.commit()
     assert client.get('/api/runner/v1/device',headers=headers).status_code==401
+
+
+def expanded_preview(quantities):
+    return {'ready':True,'problems':[], 'targets':[
+        {'sku':str(3000000+i),'product':f'Testprodukt {i}','package':'500 g',
+         'url':f'https://www.coop.ch/de/test/p/{3000000+i}','quantity':q}
+        for i,q in enumerate(quantities)]}
+
+
+def test_expanded_job_old_runner_cannot_claim(setup, monkeypatch):
+    from james import android_runner as runner
+    app,client,home,pid=setup
+    _,headers=issue(client)
+    def preview(plan, *, max_lines=3):
+        assert max_lines == 12
+        return expanded_preview([8,4,3,3,2,2,1,1,1,1,1,1])
+    monkeypatch.setattr(runner,'coop_preview',preview)
+    jid=queue(setup)
+    endpoint=f'/api/runner/v1/jobs/{jid}'
+    assert client.get('/api/runner/v1/next',headers=headers).json == {
+        'protocol':1,'job':None,'state':'update_required'}
+    assert client.post(endpoint+'/claim',headers=headers,json={'protocol':1}).json['error']=='RUNNER_UPDATE_REQUIRED'
+    with app.app_context():
+        assert db.session.get(RunnerJob,jid).state=='queued'
+    modern={**headers,'X-James-Runner-Capability':'expanded-cart-v1'}
+    job=client.get('/api/runner/v1/next',headers=modern).json['job']
+    assert len(job['targets'])==12 and sum(t['quantity'] for t in job['targets'])==28
+    assert client.post(endpoint+'/claim',headers=modern,json={'protocol':1}).json==job
+    receipt={'protocol':1,'status':'verified','attempts':28,'code':'AUTO_PRODUCT_QUANTITIES_VERIFIED',
+             'quantities':[{'sku':t['sku'],'quantity':t['quantity']} for t in job['targets']]}
+    assert client.post(endpoint+'/result',headers=modern,json={**receipt,'attempts':29}).status_code==400
+    assert client.post(endpoint+'/result',headers=modern,json=receipt).json['accepted']
+
+
+@pytest.mark.parametrize('quantities',[[1]*13,[9],[8,8,8,8],[0],[True]])
+def test_expanded_limits_remain_bounded(setup, monkeypatch, quantities):
+    from james import android_runner as runner
+    app,client,home,pid=setup
+    monkeypatch.setattr(runner,'coop_preview',lambda plan,**kwargs:expanded_preview(quantities))
+    _,headers=issue(client)
+    path=f'/runner/plan/{pid}'
+    with app.app_context():
+        version=db.session.get(PurchasePlan,pid).version
+    r=client.post(path,data={'csrf_token':csrf(client,path),'version':version,'consent':'yes'})
+    assert r.status_code==409
+    assert client.get('/api/runner/v1/next',headers=headers).json['state']=='idle'
