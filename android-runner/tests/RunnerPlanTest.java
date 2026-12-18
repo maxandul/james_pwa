@@ -29,6 +29,21 @@ final class RunnerPlanTest {
         RunnerPlan empty=plan();baseline(empty,0,0,0);
         int i; while((i=empty.nextIndex())>=0){int q=empty.expected(i);empty.claimClick(i,q);empty.verifyClick(i,q+1);}
         eq(empty.attempts(),6);empty.startFinal();empty.verifyFinal(0,2);empty.verifyFinal(1,1);empty.verifyFinal(2,3);yes(empty.finished());
-        System.out.println("RunnerPlan: full, partial, over-target, empty and failure scenarios passed");
+        // A lagging server/widget can keep showing the old count. In particular, it cannot
+        // advance the plan or authorize a second click before verification.
+        RunnerPlan lag=plan(); baseline(lag,0,0,0);lag.claimClick(0,0);
+        yes(!lag.observePendingClick(0,0));yes(lag.observePendingClick(0,1));
+        yes(!lag.observePendingClick(0,0));rejects(()->lag.nextIndex());
+        rejects(()->lag.claimClick(0,0));rejects(()->lag.observePendingClick(0,2));
+        eq(lag.attempts(),1);yes(lag.observePendingClick(0,1));
+        lag.verifyClick(0,1);eq(lag.nextIndex(),0);eq(lag.expected(0),1);
+
+        RunnerPlan.StableRead read = new RunnerPlan.StableRead();
+        yes(!read.observe(1,1000,8000));yes(!read.observe(1,2000,8000));
+        read.reset();yes(!read.observe(1,7000,8000));yes(!read.observe(1,9000,8000));
+        yes(!read.observe(0,10000,8000));yes(!read.observe(1,11000,8000));
+        yes(!read.observe(1,18999,8000));yes(read.observe(1,19000,8000));
+        read.reset();yes(!read.observe(1,20000,5000));yes(read.observe(1,25000,5000));
+        System.out.println("RunnerPlan: full, partial, over-target, empty, delayed UI and failure scenarios passed");
     }
 }
