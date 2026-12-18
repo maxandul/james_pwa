@@ -2,7 +2,9 @@
 {% block content %}
 <section class="page-heading"><div><p class="eyebrow">VORHABEN {{ plan.id }}</p><h1>Einkauf bei {{ plan.source.name }}.</h1><p>{{ {'draft':'Vorbereitet – noch nicht bestellt', 'ordered':'Von euch manuell als bestellt bestätigt', 'closed':'Beendet', 'cancelled':'Verworfen'}[plan.state] }}{% if plan.reference %} · {{ plan.reference }}{% endif %}</p></div><a class="button button--quiet" href="{{ url_for('plans.index') }}">Alle Vorhaben</a></section>
 {% if error %}<div class="notice notice--error" role="alert">{{ error }}</div>{% endif %}
-<div class="notice">James befüllt hier noch keinen Shop-Warenkorb. Öffne die Produkte und übertrage die geprüften Mengen selbst. Preise, Verfügbarkeit und bereits vorhandene Warenkorbinhalte prüfst du im Shop.</div>
+{% if runner_available and plan.source.shop_key == 'coop' %}
+<p><a class="button button--primary" href="{{ url_for('runner_ui.prepare', plan_id=plan.id) }}">Mit James Runner vorbereiten</a></p>
+{% else %}<div class="notice">James befüllt hier noch keinen Shop-Warenkorb. Öffne die Produkte und übertrage die geprüften Mengen selbst. Preise, Verfügbarkeit und bereits vorhandene Warenkorbinhalte prüfst du im Shop.</div>{% endif %}
 {% if config.SHOP_BROWSER_ENABLED and plan.source.shop_key == 'coop' and g.membership.role == 'owner' %}<p><a class="button button--primary" href="{{ url_for('shop_browser.preview', plan_id=plan.id) }}">Coop-Testvorschau prüfen</a></p>{% endif %}
 {% for line in plan.lines %}<section class="panel"><h2>{{ line.name }}</h2><p>Ursprünglich eingeplant: {{ line.quantity }} {{ line.unit }}.</p>{% if plan.state in ['draft','ordered'] %}{% if line.reserved %}<p>{{ describe(line) }}</p>{% if line.url %}<a class="button button--outline" target="_blank" rel="noopener noreferrer" href="{{ line.url }}">Produkt im Shop öffnen</a>{% endif %}{% else %}<p>Der offene Bedarf wurde inzwischen anderweitig erledigt oder entfernt. Dafür ist nichts mehr eingeplant.</p>{% endif %}{% endif %}</section>{% endfor %}
 {% if plan.state in ['draft','ordered'] %}
