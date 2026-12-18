@@ -4,6 +4,7 @@ import java.util.Arrays;
 
 /** Bounded total-target plan. No item may be removed; no unknown click may be retried. */
 final class RunnerPlan {
+    static final int MAX_PRODUCTS = 12, MAX_PER_PRODUCT = 8, MAX_TOTAL = 30;
     private final int[] target, current;
     private int attempts, pending = -1, baselineCount, finalCount;
     private boolean finalStarted;
@@ -12,8 +13,8 @@ final class RunnerPlan {
         this.target = target.clone();
         current = new int[target.length];
         Arrays.fill(current, -1);
-        if (target.length < 1 || target.length > 3 || Arrays.stream(target).anyMatch(v -> v < 1 || v > 3) ||
-            Arrays.stream(target).sum() > 6) throw new IllegalArgumentException("INVALID_TARGET");
+        if (target.length < 1 || target.length > MAX_PRODUCTS || Arrays.stream(target).anyMatch(v -> v < 1 || v > MAX_PER_PRODUCT) ||
+            Arrays.stream(target).sum() > MAX_TOTAL) throw new IllegalArgumentException("INVALID_TARGET");
     }
 
     void recordBaseline(int i, int quantity) {
@@ -31,11 +32,19 @@ final class RunnerPlan {
         return -1;
     }
 
+    int missing() {
+        if (baselineCount != target.length || pending != -1 || finalStarted)
+            throw new IllegalStateException("PLAN_NOT_READY");
+        int result=0;
+        for(int i=0;i<target.length;i++) result+=target[i]-current[i];
+        return result;
+    }
+
     int expected(int i) { return current[i]; }
     int attempts() { return attempts; }
 
     void claimClick(int i, int actual) {
-        if (i < 0 || i != nextIndex() || actual != current[i] || attempts >= 6)
+        if (i < 0 || i != nextIndex() || actual != current[i] || attempts >= Arrays.stream(target).sum())
             throw new IllegalStateException("PRECONDITION_CHANGED");
         pending = i;
         attempts++;
