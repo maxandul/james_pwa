@@ -35,6 +35,8 @@ def create_app(test_config=None):
         OPENAI_API_KEY=os.getenv('OPENAI_API_KEY', ''),
         OPENAI_MODEL=os.getenv('OPENAI_MODEL', ''),
         SHOP_BROWSER_ENABLED=os.getenv('SHOP_BROWSER_ENABLED', '') == '1',
+        ANDROID_RUNNER_ENABLED=os.getenv('ANDROID_RUNNER_ENABLED','') == '1',
+        ANDROID_RUNNER_HOUSEHOLD_ID=os.getenv('ANDROID_RUNNER_HOUSEHOLD_ID',''),
         BROWSERBASE_API_KEY=os.getenv('BROWSERBASE_API_KEY', ''),
         BROWSERBASE_PROJECT_ID=os.getenv('BROWSERBASE_PROJECT_ID', ''),
         SHOP_LOGIN_PILOT_ENABLED=os.getenv('SHOP_LOGIN_PILOT_ENABLED', '') == '1',
@@ -123,6 +125,9 @@ def create_app(test_config=None):
     app.register_blueprint(shop_login)
     from .shop_browser import shop_browser
     app.register_blueprint(shop_browser)
+    from .android_runner import runner_ui, runner_api
+    app.register_blueprint(runner_ui)
+    app.register_blueprint(runner_api)
     from .cooking import cooking
     app.register_blueprint(cooking)
     register_cli(app)

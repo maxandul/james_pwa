@@ -148,6 +148,8 @@ def change_plan(household_id, plan_id, version, action, reference=''):
     if not plan:
         abort(404)
     version_matches(plan, version)
+    if plan.cart_state in ('RUNNER_QUEUED','RUNNER_RUNNING','RUNNER_STOPPED'):
+        raise Conflict('Bitte zuerst den offenen Android-Warenkorbauftrag prüfen und beenden.')
     allowed = {'ordered': ('draft',), 'closed': ACTIVE, 'cancelled': ACTIVE}
     if action not in allowed or plan.state not in allowed[action]:
         raise Conflict('Diese Statusänderung ist nicht mehr möglich. Bitte neu laden.')

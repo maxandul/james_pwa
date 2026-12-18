@@ -38,7 +38,7 @@ def queue_plan(plan, profile, *, saved_login_authorized=False):
     if plan.cart_state is not None:
         raise Conflict('Für dieses Vorhaben wurde bereits ein Warenkorbauftrag gestartet. Bitte das Ergebnis prüfen.')
     if db.session.scalar(select(PurchasePlan.id).where(PurchasePlan.household_id == plan.household_id,
-            PurchasePlan.cart_state.in_(('queued','running')))):
+            PurchasePlan.cart_state.in_(('queued','running','RUNNER_QUEUED','RUNNER_RUNNING','RUNNER_STOPPED')))):
         raise Conflict('Es läuft bereits ein Warenkorbauftrag für diesen Haushalt.')
     plan.cart_state = 'queued'
     plan.cart_requested_at = utcnow()
