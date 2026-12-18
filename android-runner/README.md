@@ -319,3 +319,29 @@ S in der Diagnose zählt die erkannten Steppers. Die konkrete
 Stepper-DOM-Struktur bleibt bis zur Tablet-Abnahme eine Testhypothese.
 
 Update ohne Deinstallation; denselben Warenkorb erneut prüfen.
+
+
+### Erste unabhängige Tablet-Abnahme (18.12.2026)
+
+APK 0.4.2, Build-Commit c02b776842f980461d04146672d64ffd5bfde500,
+Workflow 50384669698, dauerhaftes Signaturzertifikat unverändert.
+Auf Samsung Tab S8, Android 16, WebView 147.0.7727.55 wurde der bereits
+mit 0.4.0 ausgeführte James-Auftrag für SKU 3032108 (Ziel 3) erneut
+ausschliesslich lesend geprüft. Die neue App behielt den Auftragsbeleg
+mit der ursprünglichen Versionskennung und erzeugte am 18.12.2026
+20:54:13 UTC den Erfolgseintrag:
+
+AUTO_CART_PAGE_QUANTITIES_VERIFIED [M=1,R=1,L=0,T=1,Q=1,I=1,J=2,H=1,U=2,N=1,P=1,W=1,F=0,S=1]
+
+Damit sind die explizite Artikel-ID, der kombinierte Name/Packung und
+der kompakte Stepper am tatsächlichen Coop-Warenkorb für diese SKU
+nachgewiesen. Der zuvor bereitgestellte Screenshot bestätigt die drei
+500-g-Packungen; der API-Ergebnisbericht aus 0.4.0 war akzeptiert.
+Die separate Warenkorbprüfung blieb lokal und führte keine
+Warenkorbänderungen aus. Nicht nachgewiesen sind bislang die neue
+Prüfung mehrerer Artikel in derselben Warenkorbseite und die erweiterten
+serverseitigen Auftragsgrenzen. Die laufende James-API ist weiterhin
+auf dem bisherigen Stand. Als Nächstes einen kleinen dynamischen
+Mehrartikelauftrag mit bis zu drei Positionen und anschliessender
+separater Warenkorbprüfung testen; danach neuen API-Stand nur mit
+Deploy-Freigabe bereitstellen.
