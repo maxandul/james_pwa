@@ -130,7 +130,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner 0.3.1 · Coop", 20);
+        TextView title = label("James Runner 0.3.2 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -382,7 +382,7 @@ public final class MainActivity extends Activity {
         products = list.clone(); remoteOrder = job; diagnoseOnly = readOnly;
         plan = new RunnerPlan(Arrays.stream(products).mapToInt(p -> p.quantity).toArray());
         active = true; generation++;
-        receipt = "James Runner 0.3.1\n" + Instant.now() + (readOnly ? " DIAGNOSIS_STARTED " : " TEST_STARTED ")
+        receipt = "James Runner 0.3.2\n" + Instant.now() + (readOnly ? " DIAGNOSIS_STARTED " : " TEST_STARTED ")
             + (job==null ? UUID.randomUUID().toString() : job.id)
             + (readOnly ? "\nKonto durch Bedienperson bestätigt. Nur lesen, keine Warenkorbänderung."
                 : "\nKonto durch Bedienperson bestätigt. Zielmengen: " + totalsText() + "."
