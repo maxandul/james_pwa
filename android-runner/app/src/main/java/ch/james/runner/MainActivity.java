@@ -43,7 +43,9 @@ public final class MainActivity extends Activity {
     private static final String HOME = "https://www.coop.ch/de/";
     private static final String GREEN = "#17645B";
     private static final String INK = "#20352F";
-    private static final long READ_TIMEOUT_MS = 25000;
+    private static final long READ_TIMEOUT_MS = 40000;
+    private static final long RELOAD_SETTLE_MS = 5000;
+    private static final long POST_CLICK_SETTLE_MS = 8000;
     private static final long JS_TIMEOUT_MS = 8000;
     private static final long POLL_MS = 850;
     private static final Product[] PRODUCTS = {
@@ -69,10 +71,11 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private RunnerPlan plan;
-    private int index, generation, stableValue = -1, stableCount, evaluation;
+    private int index, generation, evaluation, afterReloadRetries, probeLogCount;
+    private final RunnerPlan.StableRead stable = new RunnerPlan.StableRead();
     private long deadline;
     private boolean canStart, rendererGone, active, closingForLogin, committed, started, probeScheduled, evalInFlight;
-    private String lastReadCode = "PAGE_NOT_READY", script, receipt = "";
+    private String lastReadCode = "PAGE_NOT_READY", lastProbeState = "", script, receipt = "";
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -121,7 +124,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner 0.2 · Coop", 20);
+        TextView title = label("James Runner 0.2.1 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -313,7 +316,7 @@ public final class MainActivity extends Activity {
             "Zielmengen vorbereiten", () -> {
                 plan = new RunnerPlan(Arrays.stream(PRODUCTS).mapToInt(p -> p.quantity).toArray());
                 active = true; generation++;
-                receipt = "James Runner 0.2.0\n" + Instant.now() + " TEST_STARTED " + UUID.randomUUID()
+                receipt = "James Runner 0.2.1\n" + Instant.now() + " TEST_STARTED " + UUID.randomUUID()
                     + "\nKonto durch Bedienperson bestätigt. Zielmengen: 2 / 1 / 3.";
                 if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
                     stopRun("RECEIPT_WRITE_FAILED"); return;
@@ -345,19 +348,55 @@ public final class MainActivity extends Activity {
             : kind == ReadKind.AFTER_RELOAD ? "Nach erneutem Laden prüfen" : "Vor dem Klick prüfen";
         message(targetText() + ". " + action + " …", "Läuft");
         armDeadline();
-        web.loadUrl(PRODUCTS[i].url);
+        // Explicit reload rather than another loadUrl of the same product: the old
+        // document must not count as fresh evidence.
+        if (PRODUCTS[i].url.equals(web.getUrl())) web.reload();
+        else web.loadUrl(PRODUCTS[i].url);
     }
 
     private void resetProbe() {
-        stableValue = -1; stableCount = 0; lastReadCode = "PAGE_NOT_READY";
+        stable.reset();
+        lastReadCode = "PAGE_NOT_READY";
+        lastProbeState = "";
+        probeLogCount = 0;
         deadline = SystemClock.elapsedRealtime() + READ_TIMEOUT_MS;
     }
 
     private void armDeadline() {
         final int epoch = generation;
         handler.postDelayed(() -> {
-            if (active && epoch == generation) stopRun("READ_TIMEOUT_" + lastReadCode);
+            if (active && epoch == generation) onReadTimeout();
         }, READ_TIMEOUT_MS + 100);
+    }
+
+    private String readStage() {
+        return phase == Phase.WAIT_POST ? "WAIT_POST" : readKind.name();
+    }
+
+    private void onReadTimeout() {
+        if (!active) return;
+        if (phase == Phase.READING && readKind == ReadKind.AFTER_RELOAD && afterReloadRetries == 0) {
+            // Retry only the read, never the pending click. No plan state changes here.
+            afterReloadRetries++;
+            if (!log("READ_RETRY AFTER_RELOAD SKU " + PRODUCTS[index].sku
+                + " [" + lastReadCode + "] – ausschliesslich erneut lesen")) {
+                stopRun("RECEIPT_WRITE_FAILED"); return;
+            }
+            beginRead(ReadKind.AFTER_RELOAD, index);
+            return;
+        }
+        stopRun("READ_TIMEOUT_" + readStage() + "_" + lastReadCode);
+    }
+
+    private boolean noteProbe(String code, int quantity) {
+        String state = code + (quantity >= 0 ? " Menge " + quantity : "");
+        if (state.equals(lastProbeState)) return true;
+        lastProbeState = state;
+        if (probeLogCount >= 10) return true;
+        probeLogCount++;
+        if (log("PROBE " + readStage() + " SKU " + PRODUCTS[index].sku + " " + state)) return true;
+        stopRun("RECEIPT_WRITE_FAILED");
+        return false;
     }
 
     private void scheduleProbe(long delay) {
@@ -370,7 +409,7 @@ public final class MainActivity extends Activity {
             if (!active || epoch != generation) return;
             probeScheduled = false;
             if (SystemClock.elapsedRealtime() >= deadline) {
-                stopRun("READ_TIMEOUT_" + lastReadCode); return;
+                onReadTimeout(); return;
             }
             if (!exactProduct(web.getUrl(), PRODUCTS[index])) {
                 stopRun("PRODUCT_URL_NOT_EXACT"); return;
@@ -423,13 +462,15 @@ public final class MainActivity extends Activity {
                         !("READ_ZERO_ADD_PRESENT".equals(code) || "READ_CART_INPUT".equals(code)) ||
                         ((quantity == 0) != "READ_ZERO_ADD_PRESENT".equals(code))) {
                         lastReadCode = code;
-                        stableCount = 0;
+                        stable.reset();
+                        if (!noteProbe(code, -1)) return;
                         if ("ACCOUNT_NOT_VERIFIED".equals(code) || "DIALOG_VISIBLE".equals(code)
                             || "URL_NOT_EXACT".equals(code) || "INVALID_JOB".equals(code)) {
                             stopRun(code); return;
                         }
                         scheduleProbe(POLL_MS); return;
                     }
+                    if (SystemClock.elapsedRealtime() >= deadline) { onReadTimeout(); return; }
                     handleRead(quantity, code);
                 } catch (Exception e) { stopRun("SCRIPT_RESULT_UNKNOWN"); }
             });
@@ -442,24 +483,36 @@ public final class MainActivity extends Activity {
 
     private void handleRead(int quantity, String code) {
         lastReadCode = code;
-        if (phase == Phase.WAIT_POST) {
-            int before = plan.expected(index);
-            if (quantity == before) {
-                stableCount = 0;
-                scheduleProbe(POLL_MS); return;
-            }
-            if (quantity != before + 1) {
-                stopRun("POST_CLICK_UNEXPECTED_QUANTITY"); return;
+        if (!noteProbe(code, quantity)) return;
+        boolean post = phase == Phase.WAIT_POST;
+        boolean reloaded = phase == Phase.READING && readKind == ReadKind.AFTER_RELOAD;
+        if (post || reloaded) {
+            try {
+                if (!plan.observePendingClick(index, quantity)) {
+                    // The shop may still display the old quantity while saving/hydrating.
+                    // Wait for the exact increment. Never approve or re-dispatch the click.
+                    lastReadCode = "STALE_BEFORE_CLICK";
+                    stable.reset();
+                    scheduleProbe(POLL_MS);
+                    return;
+                }
+            } catch (IllegalStateException e) {
+                stopRun(safeCode(e.getMessage())); return;
             }
         }
-        if (stableValue == quantity) stableCount++;
-        else { stableValue = quantity; stableCount = 1; }
-        if (stableCount < 2) { scheduleProbe(POLL_MS); return; }
-        if (phase == Phase.WAIT_POST) {
-            if (!log("VISIBLE_AFTER_CLICK SKU " + PRODUCTS[index].sku + " Menge " + quantity)) {
+        long requiredMs = post ? POST_CLICK_SETTLE_MS : RELOAD_SETTLE_MS;
+        if (!stable.observe(quantity, SystemClock.elapsedRealtime(), requiredMs)) {
+            scheduleProbe(POLL_MS);
+            return;
+        }
+        if (post) {
+            if (!log("VISIBLE_AFTER_CLICK SKU " + PRODUCTS[index].sku + " Menge " + quantity
+                + " – stabil seit mindestens " + (POST_CLICK_SETTLE_MS / 1000) + " Sekunden")) {
                 stopRun("RECEIPT_WRITE_FAILED"); return;
             }
-            // The same DOM might be optimistically updated. Re-load with no cache and read again.
+            // Let the optimistic UI settle before leaving the page. The separate
+            // fresh read is still required before the next mutation.
+            afterReloadRetries = 0;
             beginRead(ReadKind.AFTER_RELOAD, index);
             return;
         }
@@ -527,7 +580,9 @@ public final class MainActivity extends Activity {
         boolean wasActive = active;
         invalidateWork();
         if (wasActive) {
-            log("STOP " + safeCode(code) + " · Versuchte Klicks: "
+            log("STOP " + safeCode(code) + " · Phase " + (phase == Phase.WAIT_POST
+                ? "WAIT_POST" : readKind == null ? phase.name() : readKind.name())
+                + " · SKU " + PRODUCTS[index].sku + " · Versuchte Klicks: "
                 + (plan == null ? 0 : plan.attempts()) + " · Ausgang manuell prüfen.");
         }
         active = false; phase = Phase.STOPPED;
