@@ -267,3 +267,31 @@ Kein Checkout, keine Bestellung, kein Entfernen von Artikeln.
 4. Echten Warenkorb und James-Status unabhängig bestätigen. Wenn die
    Warenkorbseitenprüfung nicht greift, nur ihren Prüfbericht übermitteln;
    keine DOM-Annahmen als nachgewiesene Kompatibilität behandeln.
+
+## 0.4.1: Nur-Lese-Diagnose der echten Warenkorbseite
+
+Tablet-Test vom 18.12.2026: erfolgreicher James-Auftrag SKU 3032108,
+0 → 3 Packungen in genau drei bestätigten Klicks, inklusive
+PRE_CLICK_REUSE, abschliessender Produktseitenprüfung und akzeptierter
+API-Rückmeldung. Der anschliessende Warenkorbseiten-Test meldete
+CART_ITEM_SCOPE_UNKNOWN [M=1,R=1,L=0,T=0,Q=0]. Hauptbereich und Zeile
+wurden erkannt, der erwartete sichtbare Produktlink fehlte.
+
+0.4.1 akzeptiert alternativ explizite, exakt zur SKU passende
+data-productid/data-product-id-Attribute in genau einer markierten,
+sichtbaren Zeile. Alle Identitätssignale müssen zu dieser Zeile gehören;
+widersprüchliche Produkt-IDs oder Produktlinks stoppen die Prüfung.
+Name, Packung, eindeutiges beschriftetes Mengenfeld und zwei stabile
+Lesungen bleiben Pflicht. Die zusätzliche Identitätsvariante ist eine
+Testhypothese und noch nicht am echten DOM nachgewiesen.
+
+Die numerische Diagnose enthält zusätzlich I (passende ID auf einer
+Zeile), J (sichtbare explizite ID im Hauptbereich), H (sichtbare passende
+Produktlinks auch mit Query/Fragment), U (solche Links inklusive
+unsichtbarer), N (Zeilen mit exaktem Namen), P (davon mit passender
+Packung), W (Mengenfeldkandidaten in solchen Zeilen), F (davon exakt
+beschriftet). H/U allein gelten nicht als Identitätsnachweis.
+Keine echten URLs, DOM-Texte, Kontodaten oder sonstigen Warenkorbinhalte
+werden exportiert. Produktseiten-Klickadapter, API und Zielmengenlogik
+bleiben unverändert. Update ohne Deinstallation; anschliessend
+denselben Warenkorb mit «Warenkorb prüfen» erneut rein lesend testen.
