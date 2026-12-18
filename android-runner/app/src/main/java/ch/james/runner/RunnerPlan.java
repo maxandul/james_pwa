@@ -41,6 +41,32 @@ final class RunnerPlan {
         attempts++;
     }
 
+    /** Read-only evidence while a mutation is pending. Old readings can be stale,
+     *  but no other quantity is accepted. Only verifyClick may clear pending. */
+    boolean observePendingClick(int i, int actual) {
+        if (pending != i) throw new IllegalStateException("NO_PENDING_CLICK");
+        if (actual == current[i]) return false;
+        if (actual == current[i] + 1 && actual <= target[i]) return true;
+        throw new IllegalStateException("POST_CLICK_UNEXPECTED_QUANTITY");
+    }
+
+    /** Repeated consistent observations, not a single optimistic UI update. */
+    static final class StableRead {
+        private int value = -1;
+        private long since;
+        private int observations;
+        void reset() { value = -1; observations = 0; since = 0; }
+        boolean observe(int quantity, long now, long minStableMs) {
+            if (quantity < 0) { reset(); return false; }
+            if (value != quantity) {
+                value = quantity; since = now; observations = 1;
+                return false;
+            }
+            observations++;
+            return observations >= 2 && now - since >= minStableMs;
+        }
+    }
+
     void verifyClick(int i, int actual) {
         if (pending != i || actual != current[i] + 1 || actual > target[i])
             throw new IllegalStateException("CLICK_NOT_VERIFIED");
