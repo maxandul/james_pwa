@@ -48,9 +48,30 @@
     if (all(document, '[role="dialog"],[aria-modal="true"]').length) return fail('DIALOG_VISIBLE');
 
     // Primary product container and primary heading, never recommendations.
-    const roots = all(document, '[data-product-basic-info][data-productid]')
-      .filter(el => el.getAttribute('data-productid') === p.sku);
-    if (roots.length !== 1) return fail('PRODUCT_SCOPE_UNKNOWN');
+    const candidates = Array.from(document.querySelectorAll('[data-product-basic-info][data-productid]'));
+    const exactRoots = candidates.filter(el => el.getAttribute('data-productid') === p.sku);
+    const roots = exactRoots.filter(visible);
+    if (roots.length !== 1) {
+      // Diagnose the tablet's actual DOM without accepting a weaker identity
+      // or returning any element text, attributes, HTML or account information.
+      const cap = n => Math.min(n, 99);
+      const exactIdCount = attribute => Array.from(document.querySelectorAll('[' + attribute + ']'))
+        .filter(e => e.getAttribute(attribute) === p.sku).length;
+      const exactHeadingCount = parent => all(parent, 'h1,h2,[role="heading"]')
+        .filter(e => norm(e.innerText) === p.name).length;
+      const diagnostic = [
+        'R='+cap(candidates.length), 'E='+cap(exactRoots.length), 'V='+cap(roots.length),
+        'I='+cap(exactIdCount('data-productid')), 'J='+cap(exactIdCount('data-product-id')),
+        'B='+cap(document.querySelectorAll('[data-product-basic-info]').length),
+        'H='+cap(exactHeadingCount(document)),
+        'A='+cap(all(document, 'button[data-cs-override-id]')
+          .filter(e => e.getAttribute('data-cs-override-id') === 'add-to-basket-' + p.sku).length),
+        'D='+cap(exactRoots.filter(e => getComputedStyle(e).display === 'contents').length),
+        'Z='+cap(exactRoots.filter(e => {const r=e.getBoundingClientRect();return !(r.width>0&&r.height>0);}).length),
+        'K='+cap(exactRoots.filter(e => exactHeadingCount(e) > 0).length)
+      ].join(',');
+      return {ok:false, code:'PRODUCT_SCOPE_UNKNOWN', diagnostic};
+    }
     const root = roots[0];
     const headings = all(root, 'h1,h2,[role="heading"]').filter(e => norm(e.innerText) === p.name);
     if (headings.length !== 1) return fail('PRODUCT_NAME_NOT_EXACT');
