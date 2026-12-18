@@ -12,7 +12,7 @@ final class RunnerPlan {
         this.target = target.clone();
         current = new int[target.length];
         Arrays.fill(current, -1);
-        if (target.length != 3 || Arrays.stream(target).anyMatch(v -> v < 1 || v > 6) ||
+        if (target.length < 1 || target.length > 3 || Arrays.stream(target).anyMatch(v -> v < 1 || v > 3) ||
             Arrays.stream(target).sum() > 6) throw new IllegalArgumentException("INVALID_TARGET");
     }
 
