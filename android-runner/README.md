@@ -1,10 +1,15 @@
-# James Android Runner – Coop-Praxistest 0.2.0
+# James Android Runner – Coop-Praxistest 0.2.1
 
 Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
 Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
 alle drei Varianten und sechs Packungen im echten Coop-Warenkorb.
 Version 0.2 automatisiert das Ermitteln, Ergänzen und erneute Prüfen der Mengen.
+Version 0.2.1 reagiert auf den Tablet-Befund vom 18.12.2026: Der erste Klick wurde
+sichtbar angenommen, die neu geladene Produktseite lieferte aber innerhalb von
+25 Sekunden keine eindeutig interpretierbare Mengenanzeige. Die genaue Ursache
+(Shop-Aktualisierung oder abweichendes DOM) ist noch nicht nachgewiesen.
 Keine Änderung an PWA, Railway, Browserbase oder Galaxus.
+Für 0.2.1 kann 0.2.0 ohne Deinstallation aktualisiert werden (gleiches Zertifikat).
 
 ## Installation und Signierung (einmalig)
 
@@ -46,13 +51,16 @@ CI kompiliert auch ohne Schlüssel, stoppt vor Veröffentlichung, wenn Schlüsse
 oder Fingerabdruck fehlen/falsch sind. Kein Fallback auf temporären Schlüssel.
 Danach wird jeder Build mit demselben Zertifikat signiert und überprüft.
 
-## Testablauf 0.2
+## Testablauf 0.2.1
 
-1. In der App bei Coop anmelden, «Anmeldung speichern & schliessen», App neu öffnen.
-   Das richtige Konto muss sichtbar sein. Keine Zugangsdaten an James übermitteln.
-2. Zunächst die drei Zielmengen aus 0.1 im echten Warenkorb belassen, falls noch
-   vorhanden. Beim Klick auf «Warenkorbtest starten» einmal den gesamten Auftrag
-   bestätigen. Es sollten **0 Klicks** erfolgen, wenn die Ziele bereits stimmen.
+1. Das richtige Coop-Konto muss sichtbar sein. Bei einem Update von 0.2.0 ist
+   keine erneute Anmeldung nötig, sofern die Session noch gültig ist. Andernfalls
+   anmelden, «Anmeldung speichern & schliessen», App neu öffnen. Keine
+   Zugangsdaten an James übermitteln.
+2. Den aktuellen Warenkorb prüfen und die vorhandenen Testartikel belassen.
+   Bei genau 1 / 0 / 0 sollten noch **5 Packungen** ergänzt werden. Beim Klick
+   auf «Warenkorbtest starten» einmal den gesamten Auftrag bestätigen.
+   Es sollten **0 Klicks** erfolgen, wenn die Zielmengen bereits stimmen.
 3. Nach erfolgreichem Prüflauf den echten Warenkorb öffnen und unabhängig abgleichen.
    Dann (wenn gewünscht) manuell die drei Testartikel entfernen. Neuer Lauf mit
    denselben Zielen soll **6 Klicks** ausführen. Teilmengen dürfen bereits im
@@ -88,7 +96,18 @@ beobachtet. Die Anzeige beim angemeldeten Tablet-Konto wird erst live geprüft.
   Danach prüft der Runner erneut unmittelbar vor jedem Klick die bisher bekannte
   Menge und dispatcht maximal einmal. Höchstens sechs Klickversuche pro Lauf.
   Nach einem Klick muss die sichtbare Menge um genau eine steigen; sie wird
-  zweimal gelesen, anschliessend auf einer neu geladenen Produktseite geprüft.
+  über mindestens acht Sekunden konsistent gelesen, damit der Shop Zeit zum
+  Aktualisieren hat. Anschliessend wird auf der frisch geladenen Seite über
+  mindestens fünf Sekunden konsistente Evidenz verlangt. Die alte Menge ist
+  während des Speicherns ein Wartezustand, keine Bestätigung. Andere unerwartete
+  Mengen führen zum Stopp. Jede Lesephase hat ein 40-Sekunden-Limit; bei einem
+  Timeout der Leseprüfung nach Neuladen ist genau eine weitere reine
+  Neuladung/Leseprüfung zulässig. Der Klick selbst wird niemals wiederholt.
+  Die Protokolle unterscheiden fehlende, widersprüchliche, mehrdeutige oder
+  nicht eindeutig bezeichnete Mengenfelder und die betreffende Lesephase.
+  Zusätzlich werden exakt beschriftete native Labels, aria-labelledby und
+  explizite Spinbuttons als mögliche Mengenfelder berücksichtigt. Unbeschriftete
+  Zahlenfelder oder widersprüchliche Angaben bleiben unzulässig.
 - Keine Wiederholung eines unklaren oder fehlgeschlagenen Klicks. Ein potenziell
   verändernder Klick wird vorher lokal protokolliert. Bei einem Stopp bitte
   im echten Warenkorb prüfen und nicht blind neu starten.
