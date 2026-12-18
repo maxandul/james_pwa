@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block title %}James Runner · James{% endblock %}
+{% block content %}
+<section class="page-heading"><div><h1>James Runner</h1><p>Warenkorbaufträge auf deinem Küchentablet ausführen. Coop-Anmeldung und Warenkorb bleiben auf dem Tablet.</p></div><a class="button button--quiet" href="{{ url_for('plans.index') }}">Einkaufsvorhaben</a></section>
+{% if error %}<div class="notice notice--error" role="alert">{{ error }}</div>{% endif %}
+<section class="panel form"><h2>Geräteverbindung</h2>
+{% if token %}
+<div class="notice">Der Zugangscode wird einmalig angezeigt. Kopiere ihn direkt in die Runner-App. Nicht per Chat versenden.</div>
+<label>James-Adresse <input readonly value="{{ origin }}"></label>
+<label>Gerätezugangscode <input readonly value="{{ token }}" autocomplete="off" spellcheck="false"></label>
+{% endif %}
+{% if device %}
+<p>Ein Gerätezugang ist eingerichtet. Du kannst ihn jederzeit widerrufen. Ein bereits gestarteter Warenkorbauftrag muss danach separat geprüft werden.</p>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="revoke"><input type="hidden" name="device_id" value="{{ device.id }}"><button class="button button--outline" type="submit">Gerätezugang widerrufen</button></form>
+{% else %}
+<p>Erzeuge einen auf Warenkorbaufträge beschränkten Zugangscode für deinen Runner.</p>
+<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="issue"><button class="button button--primary" type="submit">Gerätezugang erstellen</button></form>
+{% endif %}
+</section>
+<section class="panel"><h2>Warenkorbaufträge</h2>
+{% if not jobs %}<p>Noch keine Runner-Aufträge.</p>{% endif %}
+{% for job in jobs %}
+<div class="panel"><h3>Vorhaben {{ job.plan_id }}</h3><p>{{ statuses[job.state] }}{% if job.result %} · {{ job.result.attempts }} Klicks · {{ job.result.code }}{% endif %}</p>
+<ul>{% for target in job.targets %}<li>{{ target.quantity }} × {{ target.name }} · {{ target.pack }}</li>{% endfor %}</ul>
+<a href="{{ url_for('runner_ui.prepare', plan_id=job.plan_id) }}">Auftrag ansehen</a>
+{% if job.state in ['queued','running','stopped'] %}<form method="post" class="form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="job_id" value="{{ job.id }}">
+<input type="hidden" name="action" value="{{ 'cancel' if job.state == 'queued' else 'review' }}">
+<label class="check-field"><input type="checkbox" name="confirmed" value="yes" required><span>{% if job.state == 'queued' %}Diesen noch nicht gestarteten Auftrag verwerfen.{% else %}Der Runner ist gestoppt, und ich habe den echten Coop-Warenkorb geprüft. Teiländerungen bleiben bestehen.{% endif %}</span></label>
+<button class="button button--outline" type="submit">{{ 'Auftrag verwerfen' if job.state == 'queued' else 'Prüfung abschliessen' }}</button></form>{% endif %}</div>
+{% endfor %}
+</section>
+{% endblock %}
