@@ -126,3 +126,38 @@ erweiterte kontrollierte Mengen- und Artikelgrenzen, robuste Abbruch- und
 Wiederanlauflogik, schlankerer Übergang von der PWA zum Runner.
 Erst danach grössere reale Aufträge und JayJay-Anbindung.
 Kein automatischer Bestellabschluss als Teil dieser Abnahme.
+
+## Stufe 0.4.0 (Entwicklungsstand, Tablet-Abnahme ausstehend)
+
+- Runner-Aufträge bis 12 unterschiedliche Artikel, 8 Packungen je Artikel,
+  30 Packungen gesamt. Der bestehende Browserbase-Pilot behält seine
+  bisherigen Grenzen. Keine Schemaänderung. Kleine API-v1-Aufträge bleiben
+  kompatibel; grössere Aufträge werden nur bei der Fähigkeitskennung
+  `X-James-Runner-Capability: expanded-cart-v1` ausgeliefert und angenommen.
+  Sie ist eine Versionskennung, keine neue Autorisierung; der bestehende
+  Gerätezugang und Haushalts-/Auftragsprüfungen bleiben unverändert.
+- Die Gesamtzielmenge wird als solche angezeigt; vorhandene Packungen
+  zählen mit. Überbestand stoppt vor der ersten Mutation. Nach dem Lesen
+  aller Ausgangsmengen wird die fehlende Gesamtpackungszahl protokolliert.
+- Redundantes Neuladen vor dem unmittelbar folgenden Klick derselben SKU
+  entfällt, wenn die vorangegangene Mutation bereits nach frischem Neuladen
+  stabil bestätigt ist. Der unmittelbar danach ausgeführte Klick-Guard
+  prüft wieder exakte Identität, Menge und Bedienelement. Kein Replay.
+- Ein lesender Timeout kann pro Phase genau einmal neu geladen werden
+  (nach Mutation nur die Leseprüfung, nie den Klick). Anzeige bleibt
+  bei aktivem Lauf eingeschaltet, App-Wechsel stoppt weiterhin.
+- Separate, rein lesende Warenkorbseitenprüfung: Nach verifizierten
+  Produktseiten wird der Ziel-Snapshot lokal gespeichert. Nutzer öffnet
+  den vollständigen Warenkorb und startet die zusätzliche Prüfung.
+  Zwei exakte, übereinstimmende Abgleiche im Abstand von fünf Sekunden
+  sind nötig. Bei unbekannter Struktur oder fehlender Identität wird
+  niemals Erfolg gemeldet. Dieser Parser wurde ausschliesslich an
+  synthetischen DOMs getestet; tatsächliche Coop-Warenkorbstruktur und
+  Pfad müssen auf dem Tablet geprüft werden. Der erfolgreiche
+  Produktseitenbericht wird wie zuvor an James übermittelt, die
+  zusätzliche Warenkorbseitenprüfung verbleibt vorerst im lokalen
+  Prüfbericht und ändert den James-Status nicht.
+- Kein automatisches Entfernen, kein Checkout, keine Bestellung.
+  Kein Merge oder Deployment im Rahmen des Builds von 0.4.0. Die neuen
+  Auftragsgrenzen in James werden erst nach Bereitstellung des Servercodes
+  wirksam; APK 0.4.0 kann kleine Aufträge am bisherigen Server ausführen.
