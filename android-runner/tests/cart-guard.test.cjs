@@ -11,7 +11,7 @@ function environment(options={}) {
     pack='500 g', sku=product.sku, quantity=null, noAdd=false, extraAdd=false,
     extraInput=false, wrongAdd=false, hidden=false, disabled=false, obscured=false,
     login=false, loginLink=false, missingCart=false, dialog=false, ready='complete',
-    plusCount=1, simultaneousAdd=false, outsideAdd=false} = options;
+    plusCount=1, simultaneousAdd=false, outsideAdd=false, quantityKind="input", linkedLabel=false, labelledBy=false, unknownWidget=false, ariaValue=null} = options;
   function node(tag, innerText='', attrs={}) {
     return {nodeType:1, tagName:tag.toUpperCase(), innerText, attrs, isConnected:true, style:{},
       children:[], parentElement:null, clicks:0,
@@ -50,7 +50,21 @@ function environment(options={}) {
   if ((quantity===null && !noAdd)||simultaneousAdd) add(panel,wrongAdd);
   if (extraAdd) add(panel);
   if (outsideAdd) add(body.append(node('div')),false);
-  function input(value) {const el=panel.append(node('input','',{'aria-label':'Anzahl im Warenkorb'})); el.value=String(value); return el}
+  function input(value) {
+    const attrs={};
+    if (!linkedLabel && !labelledBy) attrs['aria-label']='Anzahl im Warenkorb';
+    if (labelledBy) {
+      const label=panel.append(node('span','Anzahl im Warenkorb',{id:'qty-label'}));
+      attrs['aria-labelledby']=label.attrs.id;
+    }
+    if (quantityKind==='spinbutton') {attrs.role='spinbutton'; attrs['aria-valuenow']=String(value)}
+    if (ariaValue!==null) attrs['aria-valuenow']=String(ariaValue);
+    const el=panel.append(node(quantityKind==='spinbutton'?'div':'input','',attrs));
+    el.value=String(value);
+    if (linkedLabel) el.labels=[panel.append(node('label','Anzahl im Warenkorb'))];
+    return el;
+  }
+  if (unknownWidget) panel.append(node('input','',{type:'number'}));
   let qtyInput=null;
   if (quantity!==null) {
     qtyInput=input(quantity);
@@ -58,7 +72,7 @@ function environment(options={}) {
     for(let i=0;i<plusCount;i++)buttons.push(panel.append(node('button','+',{'aria-label':'Menge um 1 erhöhen','title':'Menge erhöhen'})));
   }
   for(const b of buttons){b.hidden=hidden;b.disabled=disabled}
-  const document={readyState:ready,querySelectorAll:s=>body.querySelectorAll(s),elementFromPoint:()=>obscured ? head : buttons[0]};
+  const document={readyState:ready,querySelectorAll:s=>body.querySelectorAll(s),getElementById:id=>body.querySelectorAll('[id]').find(n=>n.attrs.id===id),elementFromPoint:()=>obscured ? head : buttons[0]};
   const context=vm.createContext({location:{href:url},URL,document,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})});
   const call=(mode,p=product)=>JSON.parse(JSON.stringify(vm.runInContext(js+'('+JSON.stringify(p)+','+JSON.stringify(mode)+')',context)));
   return {call,buttons,head,qtyInput,totalClicks:()=>buttons.reduce((n,b)=>n+b.clicks,0)};
@@ -68,16 +82,16 @@ test('read zero from exact primary add only; read never clicks',()=>{
   const e=environment();
   assert.deepEqual(e.call('read'),{ok:true,code:'READ_ZERO_ADD_PRESENT',quantity:0});
   assert.equal(e.totalClicks(),0);
-  assert.equal(environment({noAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
-  assert.equal(environment({wrongAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
-  assert.equal(environment({extraAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({noAdd:true}).call('read').code,'QUANTITY_WIDGET_MISSING');
+  assert.equal(environment({wrongAdd:true}).call('read').code,'QUANTITY_WIDGET_MISSING');
+  assert.equal(environment({extraAdd:true}).call('read').code,'QUANTITY_MULTIPLE_ADD_CONTROLS');
 });
 test('positive count is the exact product quantity input',()=>{
   const e=environment({quantity:2});
   assert.deepEqual(e.call('read'),{ok:true,code:'READ_CART_INPUT',quantity:2});
   assert.equal(e.totalClicks(),0);
   for(const quantity of ['0','1.5','5 kg','', '01','1000'])
-    assert.equal(environment({quantity}).call('read').code,'QUANTITY_UNKNOWN');
+    assert.equal(environment({quantity}).call('read').code,'QUANTITY_VALUE_INVALID');
 });
 test('signed-out or dialog state cannot even read a quantity',()=>{
   assert.equal(environment({login:true}).call('read').code,'ACCOUNT_NOT_VERIFIED');
@@ -96,10 +110,10 @@ test('exact article URL, product root, name and pack are required',()=>{
   for(const pack of ['1500 g','1 kg','1.500 g','500 Gramm']) assert.equal(environment({pack}).call('read').code,'PACK_NOT_VISIBLE');
 });
 test('read rejects conflicting controls and missing identity',()=>{
-  assert.equal(environment({quantity:1,extraInput:true}).call('click',{...product,before:1}).code,'QUANTITY_UNKNOWN');
-  assert.equal(environment({quantity:1,simultaneousAdd:true}).call('read').code,'QUANTITY_UNKNOWN');
-  assert.equal(environment({disabled:true}).call('click').code,'QUANTITY_UNKNOWN');
-  assert.equal(environment({hidden:true}).call('click').code,'QUANTITY_UNKNOWN');
+  assert.equal(environment({quantity:1,extraInput:true}).call('click',{...product,before:1}).code,'QUANTITY_MULTIPLE_WIDGETS');
+  assert.equal(environment({quantity:1,simultaneousAdd:true}).call('read').code,'QUANTITY_ADD_CONFLICT');
+  assert.equal(environment({disabled:true}).call('click').code,'QUANTITY_ADD_DISABLED');
+  assert.equal(environment({hidden:true}).call('click').code,'QUANTITY_WIDGET_MISSING');
   assert.equal(environment({quantity:1,plusCount:2}).call('click',{...product,before:1}).code,'ADD_CONTROL_UNKNOWN');
 });
 test('click only the unique primary add, ignoring recommendations',()=>{
@@ -123,4 +137,22 @@ test('no click if target invalid or plan mode invalid',()=>{
   const e=environment();
   assert.equal(e.call('click',{...product,target:9}).code,'INVALID_JOB');
   assert.equal(e.call('pay').code,'INVALID_MODE');assert.equal(e.totalClicks(),0);
+});
+
+test('recognize exact accessible quantity labels after a fresh page render',()=>{
+  for (const options of [{linkedLabel:true},{labelledBy:true},{quantityKind:'spinbutton'}]) {
+    const e=environment({quantity:1,...options});
+    assert.deepEqual(e.call('read'),{ok:true,code:'READ_CART_INPUT',quantity:1});
+    assert.equal(e.totalClicks(),0);
+    assert.equal(e.call('click',{...product,before:1}).code,'CLICK_DISPATCHED');
+    assert.equal(e.totalClicks(),1);
+  }
+});
+test('never infer zero from an unidentified input widget or a conflicting value',()=>{
+  const e=environment({unknownWidget:true});
+  assert.equal(e.call('click').code,'QUANTITY_WIDGET_LABEL_UNKNOWN');
+  assert.equal(e.totalClicks(),0);
+  const f=environment({quantity:1,ariaValue:2});
+  assert.equal(f.call('click',{...product,before:1}).code,'QUANTITY_VALUE_CONFLICT');
+  assert.equal(f.totalClicks(),0);
 });
