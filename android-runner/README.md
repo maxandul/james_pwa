@@ -1,4 +1,4 @@
-# James Android Runner – Coop-Praxistest 0.2.1
+# James Android Runner – Coop-Praxistest 0.2.2
 
 Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
 Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
@@ -8,8 +8,12 @@ Version 0.2.1 reagiert auf den Tablet-Befund vom 18.12.2026: Der erste Klick wur
 sichtbar angenommen, die neu geladene Produktseite lieferte aber innerhalb von
 25 Sekunden keine eindeutig interpretierbare Mengenanzeige. Die genaue Ursache
 (Shop-Aktualisierung oder abweichendes DOM) ist noch nicht nachgewiesen.
+Der nächste Tablet-Bericht bestätigte ein dauerhaft vorhandenes, aber nicht
+wie erwartet beschriftetes Mengenfeld beim erneuten Laden (0.2.1:
+QUANTITY_WIDGET_LABEL_UNKNOWN, null Klicks). 0.2.2 ergänzt die strikt
+lokale Prüfung eines Mengenreglers des exakten Artikels.
 Keine Änderung an PWA, Railway, Browserbase oder Galaxus.
-Für 0.2.1 kann 0.2.0 ohne Deinstallation aktualisiert werden (gleiches Zertifikat).
+0.2.2 ist ein normales Update von 0.2.0/0.2.1 (gleiches Zertifikat).
 
 ## Installation und Signierung (einmalig)
 
@@ -51,9 +55,9 @@ CI kompiliert auch ohne Schlüssel, stoppt vor Veröffentlichung, wenn Schlüsse
 oder Fingerabdruck fehlen/falsch sind. Kein Fallback auf temporären Schlüssel.
 Danach wird jeder Build mit demselben Zertifikat signiert und überprüft.
 
-## Testablauf 0.2.1
+## Testablauf 0.2.2
 
-1. Das richtige Coop-Konto muss sichtbar sein. Bei einem Update von 0.2.0 ist
+1. Das richtige Coop-Konto muss sichtbar sein. Bei einem Update von 0.2.x ist
    keine erneute Anmeldung nötig, sofern die Session noch gültig ist. Andernfalls
    anmelden, «Anmeldung speichern & schliessen», App neu öffnen. Keine
    Zugangsdaten an James übermitteln.
@@ -106,8 +110,23 @@ beobachtet. Die Anzeige beim angemeldeten Tablet-Konto wird erst live geprüft.
   Die Protokolle unterscheiden fehlende, widersprüchliche, mehrdeutige oder
   nicht eindeutig bezeichnete Mengenfelder und die betreffende Lesephase.
   Zusätzlich werden exakt beschriftete native Labels, aria-labelledby und
-  explizite Spinbuttons als mögliche Mengenfelder berücksichtigt. Unbeschriftete
-  Zahlenfelder oder widersprüchliche Angaben bleiben unzulässig.
+  explizite Spinbuttons als mögliche Mengenfelder berücksichtigt.
+- 0.2.2: Ein unbeschriftetes numerisches Feld darf nur gelesen werden, wenn genau
+  ein solches Feld und genau ein eng benachbarter Plus-/Minus-Regler innerhalb des
+  geprüften Hauptproduktcontainers gefunden werden. Zudem müssen eindeutige
+  Warenkorb-Markierungen oder explizite Mengenbeschriftungen beider Tasten
+  vorhanden sein; konkurrierende Add-Bedienelemente, unklare, mehrdeutige oder
+  widersprüchliche Mengen führen zum Stopp. Der Minus-/Entfernen-Knopf wird
+  nie ausgeführt. Der Status READ_CART_STEPPER bezeichnet diese alternative
+  Evidenz, READ_CART_INPUT ein ausdrücklich beschriftetes Warenkorbfeld.
+- Beim nächsten Fehler werden ausschliesslich begrenzte strukturelle Kennzahlen
+  zum geprüften Produkt im lokalen Prüfbericht ausgegeben: W Mengenfeldkandidaten,
+  L explizite Warenkorbbeschriftungen, A bekannte Add-Controls, O andere
+  Add-Controls, P Plus, M Minus, B max. benachbarte Buttons, C Warenkorbmarker,
+  S eindeutiges Beschriftungspaar, F gesperrte Aktionen, V gültige Zahlenfelder.
+  Keine Rohtexte, HTML, Screenshots, Kontodaten oder anderen Warenkorbinhalte.
+  Die Variante ist synthetisch getestet; das echte angemeldete DOM muss weiterhin
+  auf dem Tablet bestätigt werden.
 - Keine Wiederholung eines unklaren oder fehlgeschlagenen Klicks. Ein potenziell
   verändernder Klick wird vorher lokal protokolliert. Bei einem Stopp bitte
   im echten Warenkorb prüfen und nicht blind neu starten.
