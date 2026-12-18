@@ -26,7 +26,12 @@
       return true;
     };
     const all = (parent, selector) => Array.from(parent.querySelectorAll(selector)).filter(visible);
-    const labels = el => [el.getAttribute('aria-label'), el.getAttribute('title'), el.innerText].map(norm);
+    const labels = el => {
+      const referenced = norm(el.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
+        .map(id => document.getElementById(id)).filter(Boolean).map(n => norm(n.innerText)).join(' ');
+      const linked = Array.from(el.labels || []).map(n => norm(n.innerText)).join(' ');
+      return [el.getAttribute('aria-label'), referenced, linked, el.getAttribute('title'), el.innerText].map(norm);
+    };
     const enabled = el => !el.disabled && el.getAttribute('aria-disabled') !== 'true';
 
     // Public Coop product page observation: logged-out cart points to /de/login/popup.
@@ -61,23 +66,37 @@
     const adds = all(root, 'button[data-add-to-basket][data-testauto="productbasket"]')
       .filter(e => e.getAttribute('data-cs-override-id') === 'add-to-basket-' + p.sku &&
         labels(e).some(s => /^(?:In den Warenkorb|Produkt in den Warenkorb legen)$/i.test(s)));
-    const inputs = all(root, 'input').filter(e =>
-      labels(e).some(x => /^Anzahl im Warenkorb$/i.test(x)) ||
-      norm(e.getAttribute('aria-label')) === 'Anzahl im Warenkorb');
+    const fields = all(root, 'input,[role="spinbutton"]');
+    const inputs = fields.filter(e => labels(e).some(x => /^Anzahl im Warenkorb$/i.test(x)));
+    const widgets = fields.filter(e => inputs.includes(e) || e.getAttribute('role') === 'spinbutton' ||
+      e.getAttribute('type') === 'number' || /^(numeric|decimal)$/i.test(norm(e.getAttribute('inputmode'))) ||
+      /^\d+$/.test(String(e.value)));
     const pluses = all(root, 'button').filter(e =>
       labels(e).some(x => /^(?:Menge um 1 erhöhen|Menge erhöhen|Anzahl erhöhen|\+)$/i.test(x)) &&
       !labels(e).some(x => /(?:kasse|checkout|bestellen|zahlung|bezahlen)/i.test(x)));
 
     let quantity, button;
-    if (inputs.length === 1 && adds.length === 0) {
-      const value = String(inputs[0].value);
-      if (!/^[1-9]\d{0,2}$/.test(value)) return fail('QUANTITY_UNKNOWN');
+    if (inputs.length > 1) return fail('QUANTITY_MULTIPLE_WIDGETS');
+    if (adds.length > 1) return fail('QUANTITY_MULTIPLE_ADD_CONTROLS');
+    if (inputs.length === 1) {
+      if (adds.length !== 0) return fail('QUANTITY_ADD_CONFLICT');
+      const input = inputs[0], aria = input.getAttribute('aria-valuenow');
+      const native = input.tagName === 'INPUT';
+      const value = native ? String(input.value) : String(aria);
+      if (!/^[1-9]\d{0,2}$/.test(value)) return fail('QUANTITY_VALUE_INVALID');
+      if (native && aria !== null && aria !== value) return fail('QUANTITY_VALUE_CONFLICT');
       quantity = Number(value);
       if (pluses.length === 1 && enabled(pluses[0])) button = pluses[0];
-    } else if (inputs.length === 0 && adds.length === 1 && pluses.length === 0 && enabled(adds[0])) {
-      // No quantity is interpreted as zero ONLY with the identified primary add control.
+    } else if (adds.length === 1 && pluses.length === 0 && enabled(adds[0]) && widgets.length === 0) {
+      // No quantity is interpreted as zero ONLY with the identified primary add control,
+      // with no other visible quantity-shaped widget or conflicting add/increment control.
       quantity = 0; button = adds[0];
-    } else return fail('QUANTITY_UNKNOWN');
+    } else {
+      if (widgets.length > 0) return fail('QUANTITY_WIDGET_LABEL_UNKNOWN');
+      if (pluses.length > 0) return fail('QUANTITY_PLUS_WITHOUT_WIDGET');
+      if (adds.length === 1) return fail('QUANTITY_ADD_DISABLED');
+      return fail('QUANTITY_WIDGET_MISSING');
+    }
 
     if (mode === 'read') return success(quantity === 0 ? 'READ_ZERO_ADD_PRESENT' : 'READ_CART_INPUT', quantity);
     if (mode !== 'click') return fail('INVALID_MODE');
