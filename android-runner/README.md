@@ -1,4 +1,4 @@
-# James Android Runner – Coop-Praxistest 0.3.0
+# James Android Runner – Coop-Praxistest 0.3.1
 
 Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
 Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
@@ -13,7 +13,7 @@ wie erwartet beschriftetes Mengenfeld beim erneuten Laden (0.2.1:
 QUANTITY_WIDGET_LABEL_UNKNOWN, null Klicks). 0.2.2 ergänzt die strikt
 lokale Prüfung eines Mengenreglers des exakten Artikels.
 Der Nutzer hat 0.2.2 am 18.12.2026 im echten Warenkorb abgenommen: 5 fehlende Packungen ergänzt, korrekte Gesamtmengen 2 / 1 / 3 und 0 Klicks beim erneuten Lauf.
-0.3.0 ist ein normales Update von 0.2.x (gleiches Zertifikat). Die neue API-Anbindung ist im Entwicklungsbranch vorbereitet; die laufende Railway-App ist unverändert.
+0.3.0 ist ein normales Update von 0.2.x (gleiches Zertifikat). Die API-Anbindung wurde auf der James-Testumgebung bereitgestellt; Auftragsabruf und Rückmeldung wurden auf dem Tablet bestätigt. 0.3.1 ist ein reines Android-Update, ohne Änderung des James-API-Protokolls.
 Siehe [James Runner – Architektur und Testablauf](../docs/ANDROID_RUNNER.md).
 
 ## Installation und Signierung (einmalig)
@@ -170,3 +170,28 @@ Der lokale Test bleibt verfügbar. Für dynamische Aufträge benötigt das Table
 eine freigegebene James-Testumgebung und einen Gerätezugangscode.
 Siehe die Architektur- und Inbetriebnahmeanleitung im Repository.
 Keine produktive Änderung oder Bestellabschluss im vorliegenden Prototyp.
+
+## 0.3.1: Nur-Lese-Diagnose auf dem Tablet
+
+Zwei dynamische Aufträge (SKU 3020051 und 3032108) stoppten in 0.3.0 mit
+PRODUCT_SCOPE_UNKNOWN und null Klickversuchen. Nach dem Stopp war die normale
+Produktseite mit Warenkorbfeld sichtbar. Der Hauptprodukt-Selektor ist gegenüber
+dem abgenommenen Stand 0.2.2 unverändert; die Ursache des Fehlers ist noch offen.
+
+1. APK als Update installieren, nicht deinstallieren. Richtiges Konto prüfen.
+2. «Warenkorbtest starten» → «Nur Spaghetti prüfen» auswählen, **nicht**
+   «Zielmengen vorbereiten». Es wird ausschliesslich SKU 3032108 gelesen:
+   auch bei Menge oberhalb des Diagnoseziels wird nichts geändert. Kein
+   James-Auftrag wird benötigt oder zurückgemeldet.
+3. Prüfbericht nach Abschluss oder Stopp kopieren. Für diese Diagnose darf
+   der Warenkorb unverändert bleiben.
+
+Falls PRODUCT_SCOPE_UNKNOWN erneut auftritt, gibt der Prüfbericht ausschliesslich
+begrenzte numerische Kennzahlen aus: R Anzahl Elemente mit beiden ursprünglichen
+Markern, E davon exakte SKU, V davon sichtbar, I exakte data-productid-Marker,
+J exakte data-product-id-Marker, B Produktbereich-Marker, H sichtbare exakte
+Titel, A sichtbare artikelgenaue Add-Buttons, D exakte Root-Elemente mit
+display:contents, Z exakte Root-Elemente ohne positive Layoutabmessungen, K exakte
+Roots mit sichtbarem passendem Titel. Alle Werte 0–99; keine Rohtexte oder
+Kontoinhalte. Die Kriterien für Warenkorbklicks sind unverändert streng.
+Die Diagnose ist auch für normale lokale und dynamische Testaufträge aktiv.
