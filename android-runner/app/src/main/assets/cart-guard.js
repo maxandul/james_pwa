@@ -4,7 +4,7 @@
   const fail = code => ({ok:false, code});
   const success = (code, quantity) => ({ok:true, code, quantity});
   try {
-    if (!/^\d{7}$/.test(p.sku) || !Number.isInteger(p.target) || p.target < 1 || p.target > 6)
+    if (!/^\d{7}$/.test(p.sku) || !Number.isInteger(p.target) || p.target < 1 || p.target > 8)
       return fail('INVALID_JOB');
     const u = new URL(location.href);
     if (u.protocol !== 'https:' || !['coop.ch', 'www.coop.ch'].includes(u.hostname)
@@ -48,11 +48,40 @@
     if (all(document, '[role="dialog"],[aria-modal="true"]').length) return fail('DIALOG_VISIBLE');
 
     // Primary product container and primary heading, never recommendations.
-    const roots = all(document, '[data-product-basic-info][data-productid]')
-      .filter(el => el.getAttribute('data-productid') === p.sku);
-    if (roots.length !== 1) return fail('PRODUCT_SCOPE_UNKNOWN');
+    const candidates = Array.from(document.querySelectorAll('[data-product-basic-info][data-productid]'));
+    const exactRoots = candidates.filter(el => el.getAttribute('data-productid') === p.sku);
+    const productHeadings = parent => all(parent, 'h1,h2,[role="heading"]')
+      .filter(e => norm(e.innerText) === p.name);
+    // A real tablet probe found the exact SKU container with CSS display:contents:
+    // the container generates no layout box, but its descendants are rendered.
+    // Make this exception ONLY for the exact product scope, not for any control.
+    // A visible exact heading supplies evidence that the structural scope is
+    // rendered; the existing unique-heading, pack and control checks still apply.
+    const roots = exactRoots.filter(el => visible(el) ||
+      (el.isConnected && getComputedStyle(el).display === 'contents' &&
+        productHeadings(el).length > 0));
+    if (roots.length !== 1) {
+      // Diagnose the tablet's actual DOM without accepting a weaker identity
+      // or returning any element text, attributes, HTML or account information.
+      const cap = n => Math.min(n, 99);
+      const exactIdCount = attribute => Array.from(document.querySelectorAll('[' + attribute + ']'))
+        .filter(e => e.getAttribute(attribute) === p.sku).length;
+      const exactHeadingCount = parent => productHeadings(parent).length;
+      const diagnostic = [
+        'R='+cap(candidates.length), 'E='+cap(exactRoots.length), 'V='+cap(exactRoots.filter(visible).length),
+        'I='+cap(exactIdCount('data-productid')), 'J='+cap(exactIdCount('data-product-id')),
+        'B='+cap(document.querySelectorAll('[data-product-basic-info]').length),
+        'H='+cap(exactHeadingCount(document)),
+        'A='+cap(all(document, 'button[data-cs-override-id]')
+          .filter(e => e.getAttribute('data-cs-override-id') === 'add-to-basket-' + p.sku).length),
+        'D='+cap(exactRoots.filter(e => getComputedStyle(e).display === 'contents').length),
+        'Z='+cap(exactRoots.filter(e => {const r=e.getBoundingClientRect();return !(r.width>0&&r.height>0);}).length),
+        'K='+cap(exactRoots.filter(e => exactHeadingCount(e) > 0).length)
+      ].join(',');
+      return {ok:false, code:'PRODUCT_SCOPE_UNKNOWN', diagnostic};
+    }
     const root = roots[0];
-    const headings = all(root, 'h1,h2,[role="heading"]').filter(e => norm(e.innerText) === p.name);
+    const headings = productHeadings(root);
     if (headings.length !== 1) return fail('PRODUCT_NAME_NOT_EXACT');
     const parts = p.pack.split(' ');
     if (parts.length !== 2 || !/^\d+$/.test(parts[0]) || !/^(g|kg|l|ml|cl)$/.test(parts[1])) return fail('INVALID_PACK');

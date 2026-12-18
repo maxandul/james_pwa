@@ -75,6 +75,7 @@ final class RunnerConnection {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setUseCaches(false);
             c.setRequestProperty("Authorization","Bearer "+token);
+            c.setRequestProperty("X-James-Runner-Capability","expanded-cart-v1");
             c.setRequestProperty("Accept","application/json");c.setRequestProperty("Cache-Control","no-store");
             if (body!=null) {
                 byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
@@ -90,7 +91,7 @@ final class RunnerConnection {
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] b=new byte[2048];
                 for(int n;(n=in.read(b))!=-1;){
-                    if(out.size()+n>16384) throw new IllegalStateException("API_RESPONSE_TOO_LARGE");
+                    if(out.size()+n>32768) throw new IllegalStateException("API_RESPONSE_TOO_LARGE");
                     out.write(b,0,n);
                 }
                 return new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8));

@@ -10,6 +10,37 @@ nach Neuladen verifiziert, echter Warenkorb korrekt (2/1/3). Wiederholung:
 `2c90c213d76f9cb1e4fb45b5bdb327a7a21b23f2`.
 Die APK 0.2.2 und ihr dauerhaftes Zertifikat bleiben erhalten.
 
+## Gesicherte End-to-End-Abnahme Version 0.3.2 vom 18.12.2026
+
+**Abgenommener Stand:** `archive/android-runner-0.3.2-verified`, exakter
+CI-Build-Commit `2421585ca408c5fbb320bae19d8219f77a34a30d`.
+Permanentes Signaturzertifikat wie 0.2.x/0.3.x. Die geprüfte APK
+`JamesRunner-0.3.2.apk` wurde im James-pwa-Ordner der persönlichen
+Dateibibliothek gesichert (SHA-256
+`670cfa581358f7c140a966c8a3d60e6f591a45540ddc7d67c9cf54b62cbbe10c`).
+GitHub Actions: Run 50364078876; API-, DOM-, Java-, Build- und Signaturprüfungen bestanden.
+
+**Praxistest auf dem Galaxy Tab S8 SM-X700:** Android 16, System WebView
+147.0.7727.55. James über Railway-Testumgebung, API-Stand
+`51058f8c636b3a880cd80c698cf661aebd613459` auf `feat/cooking`.
+0.3.2 ist ausschliesslich ein Android-Update.
+
+| Test | Beobachtung |
+|---|---|
+| Nur lesen | SKU 3032108, Menge 2 erkannt, 0 Klicks |
+| Lokaler Dreiproduktetest | Baseline und Schlusskontrolle jeweils 2/1/3, 0 Klicks |
+| Dynamischer Auftrag, Ziel unter Bestand | Bei SKU 3032108 Ausgang 2, Ziel 1: ABOVE_TARGET, 0 Klicks, Ergebnis angenommen |
+| Dynamischer Auftrag, fehlende Packung | SKU 3032108, Ausgang 2, Ziel 3: genau 1 Klick; Menge 3 mindestens 8 Sekunden stabil, nach Neuladen und Schlusskontrolle bestätigt; Ergebnis von James angenommen |
+| Unabhängige Abnahme | Nutzer bestätigte tatsächlich 3 Packungen des Zielartikels im Coop-Warenkorb und erfolgreichen Status in James |
+
+Der vollständige dynamische Auftrag dauerte rund 41 Sekunden. Die
+Produktbereichserkennung berücksichtigt die am Tablet nachgewiesene
+CSS-Konstellation `display:contents`, ohne die übrigen Identitäts- und
+Kontrollprüfungen zu lockern. Die separate Warenkorbseite wird noch nicht
+automatisch gelesen; die unabhängige Abnahme erfolgte durch den Nutzer.
+Ein früherer intermittierender Coop-Fehlerseitenbefund ist nicht als
+dauerhaft behoben nachgewiesen. Kein Checkout oder Bestellabschluss.
+
 ## Stufe 0.3: begrenzte, authentifizierte Aufträge
 
 James nutzt weiterhin die bestehenden Einkaufsorte, Produkte, Shop-Angebote
@@ -66,14 +97,17 @@ den Runner stoppen und den Auftrag in James manuell klären. Kein erneutes
 Claiming. Der Runner selbst behält bis dahin einen lokalen Auftragsmarker.
 Browserbase-Warenkorbaufträge und Runner-Aufträge sperren sich gegenseitig.
 
-## Sichere Inbetriebnahme (noch nicht erfolgt)
+## Sichere Inbetriebnahme (Testumgebung bereit)
 
-Entwicklungsbranch `feat/android-runner-poc`, kein Merge oder Deployment
-der laufenden James-App. Vor Live-Test: CI und Migration prüfen; dann mit
-Freigabe eine passende Testumgebung bereitstellen, Web und Worker zusammen
-auf den gleichen Schema-/Code-Stand bringen. Neue Migration
-`5a0c137da102` ergänzt ausschliesslich zwei Runner-Tabellen.
-Vorherige Datenbank sichern; kein automatischer Downgrade.
+Der API-Stand 0.3.0 wurde nach erfolgreicher CI und Migration am 18.12.2026 in
+`feat/cooking` integriert und in der Railway-Testumgebung für den freigegebenen
+Haushalt aktiviert. Web und Worker wurden geprüft. Die Migration
+`5a0c137da102` ergänzt ausschliesslich zwei Runner-Tabellen. Der Eigentümer
+verzichtete für diesen Test ausdrücklich auf ein weiteres Backup, da noch
+keine relevanten Daten erfasst waren. Vor späteren produktiven Migrationen
+mit echten Daten: Datenbank sichern, kein automatischer Downgrade.
+Die Android-Korrekturen 0.3.1/0.3.2 bleiben auf `feat/android-runner-poc`;
+dafür war kein erneutes Server-Deployment erforderlich.
 Standardmässig ist die Funktion deaktiviert. Für einen ausdrücklich
 freigegebenen Haushalt werden gesetzt:
 
@@ -82,8 +116,48 @@ freigegebenen Haushalt werden gesetzt:
 - `PUBLIC_BASE_URL=https://<James-Host>` (bestehende Konfiguration)
 
 Gerätezugangscode nie in Chat, Logs, URL, Repo oder Artefakte kopieren.
-Nach CI zunächst einen kleinen dynamischen Auftrag mit realem Konto und
-unabhängiger Warenkorbprüfung testen, danach ein neues Vorhaben mit
-denselben Gesamtzielmengen (0 Klicks erwarten). Danach einen anderen
-Artikel und einen kontrollierten Stopp/Rückmeldung testen. Erst danach
-über grössere Einkaufsvorhaben und JayJay-Anbindung entscheiden.
+Der kleine dynamische Auftrag sowie der kontrollierte Stopp sind abgenommen
+(siehe Test oben). Weitere Akzeptanztests vor Alltagseinsatz: neuer
+dynamischer Auftrag mit unverändertem Ziel (0 Klicks), neuer Artikel mit
+Ausgang 0, dynamischer Auftrag mit mehreren unterschiedlichen Artikeln.
+Danach Vorschlag für 0.4: unabhängige Warenkorbseitenprüfung, klare
+Gesamtzielmengen und Behandlung bereits vorhandener Warenkorbinhalte,
+erweiterte kontrollierte Mengen- und Artikelgrenzen, robuste Abbruch- und
+Wiederanlauflogik, schlankerer Übergang von der PWA zum Runner.
+Erst danach grössere reale Aufträge und JayJay-Anbindung.
+Kein automatischer Bestellabschluss als Teil dieser Abnahme.
+
+## Stufe 0.4.0 (Entwicklungsstand, Tablet-Abnahme ausstehend)
+
+- Runner-Aufträge bis 12 unterschiedliche Artikel, 8 Packungen je Artikel,
+  30 Packungen gesamt. Der bestehende Browserbase-Pilot behält seine
+  bisherigen Grenzen. Keine Schemaänderung. Kleine API-v1-Aufträge bleiben
+  kompatibel; grössere Aufträge werden nur bei der Fähigkeitskennung
+  `X-James-Runner-Capability: expanded-cart-v1` ausgeliefert und angenommen.
+  Sie ist eine Versionskennung, keine neue Autorisierung; der bestehende
+  Gerätezugang und Haushalts-/Auftragsprüfungen bleiben unverändert.
+- Die Gesamtzielmenge wird als solche angezeigt; vorhandene Packungen
+  zählen mit. Überbestand stoppt vor der ersten Mutation. Nach dem Lesen
+  aller Ausgangsmengen wird die fehlende Gesamtpackungszahl protokolliert.
+- Redundantes Neuladen vor dem unmittelbar folgenden Klick derselben SKU
+  entfällt, wenn die vorangegangene Mutation bereits nach frischem Neuladen
+  stabil bestätigt ist. Der unmittelbar danach ausgeführte Klick-Guard
+  prüft wieder exakte Identität, Menge und Bedienelement. Kein Replay.
+- Ein lesender Timeout kann pro Phase genau einmal neu geladen werden
+  (nach Mutation nur die Leseprüfung, nie den Klick). Anzeige bleibt
+  bei aktivem Lauf eingeschaltet, App-Wechsel stoppt weiterhin.
+- Separate, rein lesende Warenkorbseitenprüfung: Nach verifizierten
+  Produktseiten wird der Ziel-Snapshot lokal gespeichert. Nutzer öffnet
+  den vollständigen Warenkorb und startet die zusätzliche Prüfung.
+  Zwei exakte, übereinstimmende Abgleiche im Abstand von fünf Sekunden
+  sind nötig. Bei unbekannter Struktur oder fehlender Identität wird
+  niemals Erfolg gemeldet. Dieser Parser wurde ausschliesslich an
+  synthetischen DOMs getestet; tatsächliche Coop-Warenkorbstruktur und
+  Pfad müssen auf dem Tablet geprüft werden. Der erfolgreiche
+  Produktseitenbericht wird wie zuvor an James übermittelt, die
+  zusätzliche Warenkorbseitenprüfung verbleibt vorerst im lokalen
+  Prüfbericht und ändert den James-Status nicht.
+- Kein automatisches Entfernen, kein Checkout, keine Bestellung.
+  Kein Merge oder Deployment im Rahmen des Builds von 0.4.0. Die neuen
+  Auftragsgrenzen in James werden erst nach Bereitstellung des Servercodes
+  wirksam; APK 0.4.0 kann kleine Aufträge am bisherigen Server ausführen.

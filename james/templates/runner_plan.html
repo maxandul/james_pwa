@@ -1,15 +1,16 @@
 {% extends 'base.html' %}
 {% block title %}Runner-Auftrag · James{% endblock %}
 {% block content %}
-<section class="page-heading"><div><h1>Coop-Warenkorb vorbereiten</h1><p>Vorhaben {{ plan.id }} · Zielmengen in Shop-Packungen. Keine Bestellung.</p></div><a class="button button--quiet" href="{{ url_for('plans.show', plan_id=plan.id) }}">Zum Vorhaben</a></section>
+<section class="page-heading"><div><h1>Coop-Warenkorb vorbereiten</h1><p>Vorhaben {{ plan.id }} · Gesamtzielmengen in Shop-Packungen. Vorhandene Packungen zählen mit. Keine Bestellung.</p></div><a class="button button--quiet" href="{{ url_for('plans.show', plan_id=plan.id) }}">Zum Vorhaben</a></section>
 {% if error %}<div class="notice notice--error" role="alert">{{ error }}</div>{% endif %}
 {% if job %}<div class="notice" role="status">{{ statuses[job.state] }}{% if job.result %} · {{ job.result.attempts }} Klicks{% endif %}</div>
 {% if job.state == 'verified' %}<p>Der Runner bestätigt die Mengen auf frisch geladenen Produktseiten. Prüfe zusätzlich den echten Coop-Warenkorb. Es wurde keine Bestellung abgeschlossen.</p>{% endif %}
 {% if job.state == 'queued' %}<p>Öffne James Runner auf dem Tablet und tippe auf «Auftrag abrufen». Der Auftrag wartet höchstens 30 Minuten auf die Freigabe auf dem Tablet.</p>{% endif %}
 {% endif %}
+{% if not job and targets %}<p>Maximal 12 Produkte, 8 Packungen je Produkt und 30 Packungen insgesamt. Grössere Aufträge benötigen James Runner 0.4 oder neuer. Liegt eine Menge bereits über dem Ziel, wird ohne automatische Entfernung gestoppt.</p>{% endif %}
 {% for target in (job.targets if job else targets) %}<section class="panel"><h2>{{ target.name }}</h2><p>{{ target.pack }} · Coop-Artikelnummer {{ target.sku }}</p><p>Zielmenge: <strong>{{ target.quantity }} Packung(en)</strong></p><a class="button button--outline" href="{{ target.url }}" target="_blank" rel="noopener noreferrer">Produkt bei Coop öffnen</a></section>{% endfor %}
 {% if not job and not error and targets and not plan.cart_state %}
-<form class="panel form" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ plan.version }}"><label class="check-field"><input type="checkbox" name="consent" value="yes" required><span>Genau diese Gesamtmengen auf dem Tablet vorbereiten. Keine anderen Artikel verändern, kein Checkout und keine Bestellung.</span></label><button class="button button--primary" type="submit">An James Runner übergeben</button></form>
+<form class="panel form" method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="version" value="{{ plan.version }}"><label class="check-field"><input type="checkbox" name="consent" value="yes" required><span>Genau diese Gesamtmengen auf dem Tablet vorbereiten; vorhandene Packungen anrechnen. Keine automatischen Entfernungen, keine anderen Artikel verändern, kein Checkout und keine Bestellung.</span></label><button class="button button--primary" type="submit">An James Runner übergeben</button></form>
 {% endif %}
 <a class="button button--outline" href="{{ url_for('runner_ui.index') }}">Geräteverbindung und Auftragsstatus</a>
 {% endblock %}

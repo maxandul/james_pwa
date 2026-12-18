@@ -8,6 +8,10 @@ final class RunnerPlanTest {
         try { r.run(); throw new AssertionError("expected rejection"); }
         catch (IllegalStateException expected) { }
     }
+    private static void invalid(int[] target) {
+        try { new RunnerPlan(target); throw new AssertionError("expected invalid target"); }
+        catch (IllegalArgumentException expected) { }
+    }
     private static void baseline(RunnerPlan p,int a,int b,int c) {
         p.recordBaseline(0,a);p.recordBaseline(1,b);p.recordBaseline(2,c);
     }
@@ -49,6 +53,16 @@ final class RunnerPlanTest {
         yes(!read.observe(0,10000,8000));yes(!read.observe(1,11000,8000));
         yes(!read.observe(1,18999,8000));yes(read.observe(1,19000,8000));
         read.reset();yes(!read.observe(1,20000,5000));yes(read.observe(1,25000,5000));
+        int[] expanded={8,4,3,3,2,2,1,1,1,1,1,1};
+        RunnerPlan large=new RunnerPlan(expanded);
+        for(int j=0;j<expanded.length;j++) large.recordBaseline(j,0);
+        eq(large.missing(),28);
+        while((i=large.nextIndex())>=0){int q=large.expected(i);large.claimClick(i,q);large.verifyClick(i,q+1);}
+        eq(large.attempts(),28);large.startFinal();
+        for(int j=0;j<expanded.length;j++) large.verifyFinal(j,expanded[j]);
+        yes(large.finished());
+        invalid(new int[13]);invalid(new int[]{9});invalid(new int[]{8,8,8,8});
+        RunnerPlan already=new RunnerPlan(new int[]{8});already.recordBaseline(0,8);eq(already.missing(),0);eq(already.attempts(),0);
         System.out.println("RunnerPlan: full, partial, over-target, empty, delayed UI and failure scenarios passed");
     }
 }

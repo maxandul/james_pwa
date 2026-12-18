@@ -29,6 +29,11 @@ TOKEN = re.compile(r'jr1_[A-Za-z0-9_-]{43}\Z')
 JOB_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z')
 SKU = re.compile(r'\d{7}\Z', re.ASCII)
 PACK = re.compile(r'[1-9]\d{0,4} (?:g|kg|l|ml|cl)\Z', re.ASCII)
+MAX_PRODUCTS = 12
+MAX_PER_PRODUCT = 8
+MAX_TOTAL = 30
+CAPABILITY_HEADER = 'X-James-Runner-Capability'
+CAPABILITY = 'expanded-cart-v1'
 ACTIVE = ('queued', 'running', 'stopped')
 RUNNER_ACTIVE = ('RUNNER_QUEUED', 'RUNNER_RUNNING', 'RUNNER_STOPPED')
 STATUS = {'queued':'Wartet auf Tablet', 'running':'In Bearbeitung / Ergebnis offen',
@@ -83,7 +88,7 @@ def plan_for(home, plan_id):
 
 
 def targets_for(plan):
-    preview = coop_preview(plan)
+    preview = coop_preview(plan, max_lines=MAX_PRODUCTS)
     if not preview['ready']:
         raise Conflict(' '.join(preview['problems']))
     targets = []
@@ -93,14 +98,25 @@ def targets_for(plan):
             not isinstance(name,str) or not 1 <= len(name) <= 160 or name != name.strip() or
             any(ord(c) < 32 for c in name) or not isinstance(pack,str) or not PACK.fullmatch(pack) or
             not isinstance(url,str) or len(url) > 500 or not url.startswith('https://www.coop.ch/de/') or
-            coop_product_id(url) != sku or type(n) is not int or not 1 <= n <= 3):
+            coop_product_id(url) != sku or type(n) is not int or not 1 <= n <= MAX_PER_PRODUCT):
             raise Conflict('Für den Android-Test bitte einen eindeutigen deutschen Coop-Produktlink, '
                            'den exakten Produkttitel und eine Packung wie 500 g, 1 kg oder 1 l speichern. '
-                           'Erlaubt sind höchstens drei Packungen pro Produkt.')
+                           f'Erlaubt sind höchstens {MAX_PER_PRODUCT} Packungen pro Produkt.')
         targets.append({'sku':sku,'name':name,'pack':pack,'url':url,'quantity':n})
-    if not 1 <= len(targets) <= 3 or sum(t['quantity'] for t in targets) > 6:
-        raise Conflict('Der Android-Test ist auf drei Produkte und sechs Packungen begrenzt.')
+    if not 1 <= len(targets) <= MAX_PRODUCTS or sum(t['quantity'] for t in targets) > MAX_TOTAL:
+        raise Conflict(f'Der Runner ist auf {MAX_PRODUCTS} Produkte und {MAX_TOTAL} Packungen begrenzt.')
+    if len({t['sku'] for t in targets}) != len(targets):
+        raise Conflict('Dieselbe Coop-Artikelnummer ist mehrfach vorhanden.')
     return targets
+
+
+def needs_expanded_runner(targets):
+    return (len(targets) > 3 or any(t['quantity'] > 3 for t in targets) or
+            sum(t['quantity'] for t in targets) > 6)
+
+
+def supports_job(job):
+    return not needs_expanded_runner(job.targets) or request.headers.get(CAPABILITY_HEADER) == CAPABILITY
 
 
 def payload(job):
@@ -256,6 +272,8 @@ def next_job():
         return jsonify(protocol=1,job=None,state='review_required')
     if job.expires_at <= utcnow():
         return jsonify(protocol=1,job=None,state='expired')
+    if not supports_job(job):
+        return jsonify(protocol=1,job=None,state='update_required')
     return jsonify(protocol=1,job=payload(job),state='queued')
 
 
@@ -271,6 +289,8 @@ def claim(job_id):
         return err('NOT_FOUND',404)
     if job.state != 'queued' or job.expires_at <= utcnow() or job.plan.cart_state != 'RUNNER_QUEUED':
         return err('NOT_CLAIMABLE',409)
+    if not supports_job(job):
+        return err('RUNNER_UPDATE_REQUIRED',409)
     try:
         if targets_for(job.plan) != job.targets:
             raise Conflict('Geänderte Produktzuordnung.')
