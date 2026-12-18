@@ -12,6 +12,11 @@ final class RunnerPlanTest {
         p.recordBaseline(0,a);p.recordBaseline(1,b);p.recordBaseline(2,c);
     }
     public static void main(String[] args) {
+        RunnerPlan single=new RunnerPlan(new int[]{2});single.recordBaseline(0,1);
+        single.claimClick(0,1);single.verifyClick(0,2);eq(single.nextIndex(),-1);
+        single.startFinal();single.verifyFinal(0,2);yes(single.finished());
+        RunnerPlan two=new RunnerPlan(new int[]{1,3});two.recordBaseline(0,1);two.recordBaseline(1,3);
+        eq(two.nextIndex(),-1);two.startFinal();two.verifyFinal(0,1);two.verifyFinal(1,3);yes(two.finished());
         RunnerPlan full=plan(); baseline(full,2,1,3);eq(full.nextIndex(),-1);eq(full.attempts(),0);
         full.startFinal();full.verifyFinal(0,2);full.verifyFinal(1,1);full.verifyFinal(2,3);yes(full.finished());
 
