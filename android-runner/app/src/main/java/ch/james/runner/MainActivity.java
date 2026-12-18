@@ -27,6 +27,11 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
+import android.text.InputType;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import ch.james.runner.RunnerOrder.Product;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -48,18 +53,16 @@ public final class MainActivity extends Activity {
     private static final long POST_CLICK_SETTLE_MS = 8000;
     private static final long JS_TIMEOUT_MS = 8000;
     private static final long POLL_MS = 850;
-    private static final Product[] PRODUCTS = {
+    private static final Product[] TEST_PRODUCTS = {
         new Product("3032108", "Barilla Spaghetti No. 5", "500 g", 2, HOME + "lebensmittel/vorraete/grundnahrungsmittel/teigwaren/spaghetti/barilla-spaghetti-no-5/p/3032108"),
         new Product("3033241", "Barilla Spaghetti No. 5", "1 kg", 1, HOME + "lebensmittel/vorraete/grundnahrungsmittel/teigwaren/spaghetti/barilla-spaghetti-no-5/p/3033241"),
         new Product("3081654", "Naturaplan Bio Vollmilch 3,9% Milchfett Past", "1 l", 3, HOME + "lebensmittel/milchprodukte-eier/milch/frische-milch/naturaplan-bio-vollmilch-39-milchfett-past/p/3081654")
     };
-    private static final class Product {
-        final String sku, name, pack, url;
-        final int quantity;
-        Product(String sku, String name, String pack, int quantity, String url) {
-            this.sku = sku; this.name = name; this.pack = pack; this.quantity = quantity; this.url = url;
-        }
-    }
+    private Product[] products = TEST_PRODUCTS;
+    private RunnerOrder remoteOrder;
+    private final ExecutorService apiExecutor = Executors.newSingleThreadExecutor();
+    private boolean apiBusy, resumed, destroyed;
+    private Button connectButton, fetchButton, resultButton, resolveButton;
     private enum Phase { IDLE, READING, CLICKING, WAIT_POST, STOPPED }
     private enum ReadKind { BASELINE, PRE_CLICK, AFTER_RELOAD, FINAL }
     private Phase phase = Phase.IDLE;
@@ -98,6 +101,8 @@ public final class MainActivity extends Activity {
         configureWebView();
         if (phase == Phase.STOPPED) {
             message("Ein früherer Lauf wurde unterbrochen. Bitte prüfe zuerst den echten Warenkorb.", "Neuen Test vorbereiten");
+        } else if (unresolved()) {
+            message("Ein James-Auftrag ist noch offen. Status senden oder den Auftrag in James prüfen und klären.",idleAction());
         } else {
             message(canStart
                 ? "Prüfe das richtige Coop-Konto. Der Runner übernimmt anschliessend die Gesamtmengen des Tests selbstständig."
@@ -124,7 +129,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner 0.2.2 · Coop", 20);
+        TextView title = label("James Runner 0.3.0 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -140,6 +145,14 @@ public final class MainActivity extends Activity {
         primary.setTextColor(Color.WHITE);
         primary.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor(GREEN)));
         buttons.addView(primary);
+        connectButton = button("James verbinden", v -> connectJames());
+        buttons.addView(connectButton);
+        fetchButton = button("Auftrag abrufen", v -> fetchOrder());
+        buttons.addView(fetchButton);
+        resultButton = button("Status senden", v -> sendResult());
+        buttons.addView(resultButton);
+        resolveButton = button("Auftrag klären", v -> clearLocalAfterReview());
+        buttons.addView(resolveButton);
         home = button("Coop öffnen", v -> { if (!active && !rendererGone) web.loadUrl(HOME); });
         buttons.addView(home);
         back = button("Zurück", v -> { if (web != null && web.canGoBack() && !rendererGone) web.goBack(); });
@@ -191,7 +204,7 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 if (!req.isForMainFrame()) return false;
                 String url = req.getUrl().toString();
-                if (active && !exactProduct(url, PRODUCTS[index])) {
+                if (active && !exactProduct(url, products[index])) {
                     stopRun("UNEXPECTED_NAVIGATION");
                     return true;
                 }
@@ -208,7 +221,7 @@ public final class MainActivity extends Activity {
                 }
                 domain.setText("WebView · " + Uri.parse(url).getHost());
                 if (active) {
-                    if (phase != Phase.READING || !exactProduct(url, PRODUCTS[index]) || started) {
+                    if (phase != Phase.READING || !exactProduct(url, products[index]) || started) {
                         view.stopLoading();
                         stopRun("UNEXPECTED_NAVIGATION");
                         return;
@@ -217,14 +230,14 @@ public final class MainActivity extends Activity {
                 }
             }
             @Override public void onPageCommitVisible(WebView view, String url) {
-                if (active && phase == Phase.READING && started && exactProduct(url, PRODUCTS[index])) {
+                if (active && phase == Phase.READING && started && exactProduct(url, products[index])) {
                     committed = true;
                     scheduleProbe(700);
                 }
             }
             @Override public void onPageFinished(WebView view, String url) {
                 if (active && phase == Phase.READING && started && committed &&
-                    exactProduct(url, PRODUCTS[index])) scheduleProbe(300);
+                    exactProduct(url, products[index])) scheduleProbe(300);
             }
             @Override public void onReceivedSslError(WebView view, SslErrorHandler h, SslError error) {
                 h.cancel();
@@ -270,12 +283,18 @@ public final class MainActivity extends Activity {
 
     private void message(String text, String action) {
         status.setText(text); primary.setText(action);
-        primary.setEnabled(!rendererGone && !active);
-        home.setEnabled(!active && !rendererGone);
-        save.setEnabled(!active && !rendererGone);
+        boolean idle = !active && !apiBusy && !rendererGone;
+        boolean unresolved = unresolved();
+        primary.setEnabled(idle && (!canStart || !unresolved));
+        home.setEnabled(idle);
+        save.setEnabled(idle);
         stop.setEnabled(active);
-        back.setEnabled(!active && !rendererGone);
-        report.setEnabled(!active);
+        back.setEnabled(idle);
+        report.setEnabled(!active && !apiBusy);
+        connectButton.setEnabled(idle && !unresolved);
+        fetchButton.setEnabled(idle && canStart && !unresolved && !prefs.getString("api_origin","").isEmpty());
+        resultButton.setEnabled(!active && !apiBusy && !prefs.getString("pending_result","").isEmpty());
+        resolveButton.setEnabled(!active && !apiBusy && unresolved);
     }
 
     private void confirm(String title, String body, String accept, Runnable action) {
@@ -304,31 +323,206 @@ public final class MainActivity extends Activity {
             });
     }
 
+    private boolean unresolved() {
+        return !prefs.getString("pending_claim","").isEmpty() || !prefs.getString("pending_result","").isEmpty();
+    }
+
+    private String idleAction() {
+        return canStart ? "Warenkorbtest starten" : "Anmeldung speichern & schliessen";
+    }
+
+    private String targetsText(Product[] list) {
+        StringBuilder b = new StringBuilder();
+        for (Product p:list) {
+            if (b.length()>0) b.append("\n");
+            b.append(p.quantity).append(" × ").append(p.name).append(" · ").append(p.pack);
+        }
+        return b.toString();
+    }
+
+    private String totalsText() {
+        StringBuilder b=new StringBuilder();
+        for(Product p:products) {
+            if(b.length()>0)b.append(" / ");
+            b.append(p.quantity);
+        }
+        return b.toString();
+    }
+
     private void startTest() {
-        if (active || rendererGone || !canStart) return;
+        if (active || apiBusy || rendererGone || !canStart || unresolved()) return;
         if (script == null) {
             message("Der lokale Coop-Adapter fehlt.", "Test nicht verfügbar");
             return;
         }
-        confirm("Warenkorb vorbereiten",
-            "Bestätige das richtige, aktuell angemeldete Coop-Konto.\n\nZielmengen im echten Warenkorb:\n2 × Barilla 500 g\n1 × Barilla 1 kg\n3 × Naturaplan Vollmilch 1 l\n\n"
-            + "Der Runner liest zuerst alle drei vorhandenen Mengen, ergänzt nur fehlende Packungen und prüft nochmals. Ist eine Menge zu hoch oder unklar, stoppt er. Andere Artikel werden nicht verändert. Bitte App geöffnet lassen. Keine Bestellung, kein Checkout.",
-            "Zielmengen vorbereiten", () -> {
-                plan = new RunnerPlan(Arrays.stream(PRODUCTS).mapToInt(p -> p.quantity).toArray());
-                active = true; generation++;
-                receipt = "James Runner 0.2.2\n" + Instant.now() + " TEST_STARTED " + UUID.randomUUID()
-                    + "\nKonto durch Bedienperson bestätigt. Zielmengen: 2 / 1 / 3.";
-                if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
-                    stopRun("RECEIPT_WRITE_FAILED"); return;
-                }
-                web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
-                beginRead(ReadKind.BASELINE, 0);
-            });
+        confirm("Lokalen Warenkorbtest starten",
+            "Bestätige das richtige, aktuell angemeldete Coop-Konto.\n\nZielmengen im echten Warenkorb:\n"
+            + targetsText(TEST_PRODUCTS) + "\n\nNur fehlende Packungen ergänzen. Kein Checkout, keine Bestellung.",
+            "Zielmengen vorbereiten", () -> beginRun(TEST_PRODUCTS, null));
+    }
+
+    private void beginRun(Product[] list, RunnerOrder job) {
+        if (active || apiBusy || rendererGone || !resumed || !canStart || script == null) {
+            message("Auftrag nicht gestartet. Bitte in James den Status prüfen.", idleAction());
+            return;
+        }
+        products = list.clone(); remoteOrder = job;
+        plan = new RunnerPlan(Arrays.stream(products).mapToInt(p -> p.quantity).toArray());
+        active = true; generation++;
+        receipt = "James Runner 0.3.0\n" + Instant.now() + " TEST_STARTED "
+            + (job==null ? UUID.randomUUID().toString() : job.id)
+            + "\nKonto durch Bedienperson bestätigt. Zielmengen: " + totalsText() + "."
+            + (job==null ? "\nLOKALER_TEST" : "\nJAMES_AUFTRAG");
+        if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
+            stopRun("RECEIPT_WRITE_FAILED"); return;
+        }
+        web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        beginRead(ReadKind.BASELINE, 0);
     }
 
     private String targetText() {
-        Product p = PRODUCTS[index];
-        return "Artikel " + (index + 1) + "/3 · " + p.name + " · " + p.pack + " · Ziel " + p.quantity;
+        Product p = products[index];
+        return "Artikel " + (index + 1) + "/" + products.length + " · " + p.name + " · " + p.pack + " · Ziel " + p.quantity;
+    }
+
+    private interface ApiWork { JSONObject run() throws Exception; }
+    private interface ApiDone { void accept(JSONObject value) throws Exception; }
+
+    private RunnerConnection connection() throws Exception {
+        RunnerConnection c=RunnerConnection.load(prefs);
+        if(c==null) throw new IllegalStateException("CONNECTION_MISSING");
+        return c;
+    }
+
+    private void runApi(String waiting, ApiWork work, ApiDone done) {
+        if (apiBusy || active || destroyed) return;
+        apiBusy=true; message(waiting,idleAction());
+        apiExecutor.execute(() -> {
+            JSONObject value=null; String problem="";
+            try {value=work.run();}
+            catch(Exception e) {
+                String m=e.getMessage();
+                problem=m!=null && m.matches("(?:API_HTTP_[0-9]{3}|API_RESPONSE_INVALID|API_RESPONSE_TOO_LARGE|CONNECTION_MISSING|CONNECTION_SAVE_FAILED|INVALID_CONNECTION)")
+                    ? m : "VERBINDUNG_FEHLGESCHLAGEN";
+            }
+            final JSONObject response=value;
+            final String error=problem;
+            runOnUiThread(() -> {
+                if(destroyed) return;
+                apiBusy=false;
+                if(!error.isEmpty()) {
+                    message("James: "+error+". Bei einem offenen Auftrag zuerst in James und im Coop-Warenkorb prüfen. Kein automatischer Neustart.",idleAction());
+                    return;
+                }
+                try {done.accept(response);}
+                catch(Exception e) {message("James: Antwort oder Auftragsdaten ungültig. Kein automatischer Neustart.",idleAction());}
+            });
+        });
+    }
+
+    private void connectJames() {
+        if(active || apiBusy || unresolved()) return;
+        LinearLayout fields=new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText address=new EditText(this);
+        address.setHint("HTTPS-Adresse aus James");address.setSingleLine(true);
+        address.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(prefs.getString("api_origin",""));
+        fields.addView(address);
+        EditText code=new EditText(this);code.setHint("Gerätezugangscode");code.setSingleLine(true);
+        code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        fields.addView(code);
+        new AlertDialog.Builder(this).setTitle("James verbinden")
+            .setMessage("Unter Mehr → James Runner in James einen Gerätezugang erstellen. Adresse und Zugangscode hier eingeben. Der Code wird geschützt auf dem Tablet gespeichert.")
+            .setView(fields).setNegativeButton("Abbrechen",null)
+            .setPositiveButton("Verbinden",(dialog,which)->{
+                String origin=address.getText().toString().trim(),token=code.getText().toString().trim();
+                code.setText("");
+                runApi("Geräteverbindung prüfen …",()->{
+                    RunnerConnection c=new RunnerConnection(origin,token);
+                    JSONObject answer=c.device();
+                    if(answer.getInt("protocol")!=1) throw new IllegalStateException("API_RESPONSE_INVALID");
+                    c.save(prefs);
+                    return answer;
+                },answer->message("James verbunden. Du kannst einen vorbereiteten Coop-Auftrag abrufen.",idleAction()));
+            }).show();
+    }
+
+    private void fetchOrder() {
+        if(active || apiBusy || unresolved() || !canStart || script==null) return;
+        runApi("Auftrag bei James abrufen …",()->connection().next(),answer->{
+            if(answer.getInt("protocol")!=1) throw new IllegalStateException("API_RESPONSE_INVALID");
+            if(answer.isNull("job")) {
+                String state=answer.optString("state","");
+                String msg=state.equals("idle") ? "Kein Auftrag vorhanden. Erstelle ein Coop-Vorhaben in James."
+                    : state.equals("expired") ? "Der Auftrag ist abgelaufen. Bitte in James verwerfen."
+                    : "Ein Auftrag muss zuerst in James geprüft werden.";
+                message(msg,idleAction());return;
+            }
+            RunnerOrder order=RunnerOrder.parse(answer.getJSONObject("job"));
+            message("James-Auftrag bereit. Prüfe das richtige Coop-Konto.",idleAction());
+            if(!resumed) return;
+            confirm("Auftrag aus James übernehmen",
+                "Bestätige das richtige Coop-Konto und die folgenden Gesamtmengen:\n\n"
+                +targetsText(order.products)+"\n\nEs werden nur fehlende Packungen ergänzt. Kein Checkout und keine Bestellung.",
+                "Auftrag starten",()->claimOrder(order));
+        });
+    }
+
+    private void claimOrder(RunnerOrder order) {
+        if(active || apiBusy || unresolved() || !resumed) return;
+        // Durable marker before claim. A lost HTTP response is not permission to repeat.
+        if(!prefs.edit().putString("pending_claim",order.id).commit()) {
+            message("Auftragsmarker konnte nicht gespeichert werden.",idleAction());return;
+        }
+        runApi("Auftrag einmalig annehmen …",()->connection().claim(order.id),answer->{
+            RunnerOrder claimed=RunnerOrder.parse(answer);
+            if(!order.same(claimed) || !resumed || rendererGone) {
+                message("Auftrag nicht ausgeführt. Status in James klären.",idleAction());return;
+            }
+            beginRun(claimed.products,claimed);
+        });
+    }
+
+    private void retainResult(boolean ok,String code) {
+        if(remoteOrder==null) return;
+        try {
+            JSONObject data=RunnerOrder.receipt(products,ok,plan.attempts(),code);
+            if(!prefs.edit().putString("pending_result",data.toString()).commit())
+                throw new IllegalStateException("RESULT_SAVE_FAILED");
+            log("JAMES_RESULT_SAVED – Rückmeldung ausstehend");
+        } catch(Exception ignored) {
+            log("JAMES_RESULT_SAVE_FAILED – Auftrag manuell prüfen");
+        }
+    }
+
+    private void sendResult() {
+        if(active || apiBusy) return;
+        String id=prefs.getString("pending_claim",""), data=prefs.getString("pending_result","");
+        if(id.isEmpty() || data.isEmpty()) return;
+        runApi("Prüfergebnis an James senden …",()->connection().result(id,new JSONObject(data)),answer->{
+            if(!answer.optBoolean("accepted",false)) throw new IllegalStateException("API_RESPONSE_INVALID");
+            if(!prefs.edit().remove("pending_result").remove("pending_claim").commit())
+                throw new IllegalStateException("RESULT_CLEAR_FAILED");
+            log("JAMES_RESULT_ACCEPTED");
+            remoteOrder=null;
+            message("Ergebnis an James zurückgemeldet. Bitte den echten Coop-Warenkorb prüfen. Keine Bestellung.",idleAction());
+        });
+    }
+
+    private void clearLocalAfterReview() {
+        if(active || apiBusy || !unresolved()) return;
+        confirm("Offenen Auftrag klären",
+            "Nur fortfahren, wenn du den Auftrag in James geprüft oder beendet hast und der echte Coop-Warenkorb kontrolliert ist. Hier wird nur der lokale Auftragsmarker entfernt; James erhält dadurch keine Erfolgsmeldung.",
+            "Geprüft – lokal freigeben",()->{
+                if(!prefs.edit().remove("pending_claim").remove("pending_result").commit()) {
+                    message("Auftragsmarker konnte nicht entfernt werden.",idleAction());return;
+                }
+                remoteOrder=null;
+                log("LOCAL_REVIEW_ACKNOWLEDGED");
+                message("Lokaler Auftragsmarker entfernt. Weitere Aufträge nur nach Prüfung in James.",idleAction());
+            });
     }
 
     private void invalidateWork() {
@@ -350,8 +544,8 @@ public final class MainActivity extends Activity {
         armDeadline();
         // Explicit reload rather than another loadUrl of the same product: the old
         // document must not count as fresh evidence.
-        if (PRODUCTS[i].url.equals(web.getUrl())) web.reload();
-        else web.loadUrl(PRODUCTS[i].url);
+        if (products[i].url.equals(web.getUrl())) web.reload();
+        else web.loadUrl(products[i].url);
     }
 
     private void resetProbe() {
@@ -378,7 +572,7 @@ public final class MainActivity extends Activity {
         if (phase == Phase.READING && readKind == ReadKind.AFTER_RELOAD && afterReloadRetries == 0) {
             // Retry only the read, never the pending click. No plan state changes here.
             afterReloadRetries++;
-            if (!log("READ_RETRY AFTER_RELOAD SKU " + PRODUCTS[index].sku
+            if (!log("READ_RETRY AFTER_RELOAD SKU " + products[index].sku
                 + " [" + lastReadCode + "] – ausschliesslich erneut lesen")) {
                 stopRun("RECEIPT_WRITE_FAILED"); return;
             }
@@ -395,7 +589,7 @@ public final class MainActivity extends Activity {
         lastProbeState = state;
         if (probeLogCount >= 10) return true;
         probeLogCount++;
-        if (log("PROBE " + readStage() + " SKU " + PRODUCTS[index].sku + " " + state)) return true;
+        if (log("PROBE " + readStage() + " SKU " + products[index].sku + " " + state)) return true;
         stopRun("RECEIPT_WRITE_FAILED");
         return false;
     }
@@ -412,7 +606,7 @@ public final class MainActivity extends Activity {
             if (SystemClock.elapsedRealtime() >= deadline) {
                 onReadTimeout(); return;
             }
-            if (!exactProduct(web.getUrl(), PRODUCTS[index])) {
+            if (!exactProduct(web.getUrl(), products[index])) {
                 stopRun("PRODUCT_URL_NOT_EXACT"); return;
             }
             evaluate("read", -1);
@@ -423,7 +617,7 @@ public final class MainActivity extends Activity {
         if (!active || evalInFlight) return;
         final int epoch = generation;
         final int call = ++evaluation;
-        final Product p = PRODUCTS[index];
+        final Product p = products[index];
         try {
             JSONObject args = new JSONObject();
             args.put("sku", p.sku).put("name", p.name).put("pack", p.pack)
@@ -514,7 +708,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (post) {
-            if (!log("VISIBLE_AFTER_CLICK SKU " + PRODUCTS[index].sku + " Menge " + quantity
+            if (!log("VISIBLE_AFTER_CLICK SKU " + products[index].sku + " Menge " + quantity
                 + " – stabil seit mindestens " + (POST_CLICK_SETTLE_MS / 1000) + " Sekunden")) {
                 stopRun("RECEIPT_WRITE_FAILED"); return;
             }
@@ -524,7 +718,7 @@ public final class MainActivity extends Activity {
             beginRead(ReadKind.AFTER_RELOAD, index);
             return;
         }
-        Product p = PRODUCTS[index];
+        Product p = products[index];
         try {
             if (!log(readKind.name() + " SKU " + p.sku + " Menge " + quantity + " / Ziel " + p.quantity + " [" + code + "]")) {
                 stopRun("RECEIPT_WRITE_FAILED"); return;
@@ -532,7 +726,7 @@ public final class MainActivity extends Activity {
             switch (readKind) {
                 case BASELINE:
                     plan.recordBaseline(index, quantity);
-                    if (index + 1 < PRODUCTS.length) beginRead(ReadKind.BASELINE, index + 1);
+                    if (index + 1 < products.length) beginRead(ReadKind.BASELINE, index + 1);
                     else next();
                     break;
                 case PRE_CLICK:
@@ -555,7 +749,7 @@ public final class MainActivity extends Activity {
                     break;
                 case FINAL:
                     plan.verifyFinal(index, quantity);
-                    if (index + 1 < PRODUCTS.length) beginRead(ReadKind.FINAL, index + 1);
+                    if (index + 1 < products.length) beginRead(ReadKind.FINAL, index + 1);
                     else finishVerified();
                     break;
             }
@@ -573,15 +767,17 @@ public final class MainActivity extends Activity {
 
     private void finishVerified() {
         if (!plan.finished()) { stopRun("FINAL_MISMATCH"); return; }
-        if (!log("AUTO_PRODUCT_QUANTITIES_VERIFIED – 2 / 1 / 3; Produktseiten frisch geladen; separate Warenkorbseite nicht ausgelesen")) {
+        if (!log("AUTO_PRODUCT_QUANTITIES_VERIFIED – " + totalsText() + "; Produktseiten frisch geladen; separate Warenkorbseite nicht ausgelesen")) {
             stopRun("RECEIPT_WRITE_FAILED"); return;
         }
         invalidateWork(); active = false; phase = Phase.IDLE;
         prefs.edit().putBoolean("active", false).commit();
         web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
         CookieManager.getInstance().flush();
-        message("Zielmengen automatisch geprüft: 2 / 1 / 3. " + plan.attempts()
+        retainResult(true,"AUTO_PRODUCT_QUANTITIES_VERIFIED");
+        message("Zielmengen automatisch geprüft: " + totalsText() + ". " + plan.attempts()
             + " Klick(s). Öffne zur unabhängigen Abnahme den echten Warenkorb. Keine Bestellung.", "Erneut prüfen / vorbereiten");
+        if(remoteOrder!=null && resumed) sendResult();
     }
 
     private void stopRun(String code) {
@@ -590,7 +786,7 @@ public final class MainActivity extends Activity {
         if (wasActive) {
             log("STOP " + safeCode(code) + " · Phase " + (phase == Phase.WAIT_POST
                 ? "WAIT_POST" : readKind == null ? phase.name() : readKind.name())
-                + " · SKU " + PRODUCTS[index].sku + " · Versuchte Klicks: "
+                + " · SKU " + products[index].sku + " · Versuchte Klicks: "
                 + (plan == null ? 0 : plan.attempts()) + " · Ausgang manuell prüfen.");
         }
         active = false; phase = Phase.STOPPED;
@@ -599,7 +795,9 @@ public final class MainActivity extends Activity {
             web.stopLoading();
             web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
         }
+        if(wasActive) retainResult(false,safeCode(code));
         message("Test gestoppt: " + safeCode(code) + ". Prüfe den echten Warenkorb, bevor du erneut startest. Keine automatische Wiederholung.", "Neuen Test vorbereiten");
+        if(wasActive && remoteOrder!=null && resumed) sendResult();
     }
 
     private boolean log(String line) {
@@ -622,7 +820,11 @@ public final class MainActivity extends Activity {
                 clipboard.setPrimaryClip(ClipData.newPlainText("James Runner Prüfbericht", content));
             }).show();
     }
+    @Override protected void onResume() {
+        super.onResume(); resumed=true;
+    }
     @Override protected void onPause() {
+        resumed=false;
         if (active) stopRun("APP_LEFT_FOREGROUND");
         super.onPause();
     }
@@ -631,6 +833,7 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        destroyed=true; apiExecutor.shutdownNow();
         invalidateWork();
         if (active && !closingForLogin) {
             log("INTERRUPTED · Warenkorb vor Neustart prüfen.");
