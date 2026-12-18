@@ -63,46 +63,118 @@
     });
     if (!packVisible) return fail('PACK_NOT_VISIBLE');
 
-    const adds = all(root, 'button[data-add-to-basket][data-testauto="productbasket"]')
-      .filter(e => e.getAttribute('data-cs-override-id') === 'add-to-basket-' + p.sku &&
-        labels(e).some(s => /^(?:In den Warenkorb|Produkt in den Warenkorb legen)$/i.test(s)));
+    const buttons = all(root, 'button');
+    const adds = buttons.filter(e => e.getAttribute('data-add-to-basket') !== null
+      && e.getAttribute('data-testauto') === 'productbasket'
+      && e.getAttribute('data-cs-override-id') === 'add-to-basket-' + p.sku
+      && labels(e).some(s => /^(?:In den Warenkorb|Produkt in den Warenkorb legen)$/i.test(s)));
     const fields = all(root, 'input,[role="spinbutton"]');
-    const inputs = fields.filter(e => labels(e).some(x => /^Anzahl im Warenkorb$/i.test(x)));
+    const cartLabel = /^(?:Anzahl|Menge|Stückzahl) im Warenkorb(?:\s*:\s*([1-9]\d{0,2}))?$/i;
+    const inputs = fields.filter(e => labels(e).some(x => cartLabel.test(x)));
     const widgets = fields.filter(e => inputs.includes(e) || e.getAttribute('role') === 'spinbutton' ||
       e.getAttribute('type') === 'number' || /^(numeric|decimal)$/i.test(norm(e.getAttribute('inputmode'))) ||
       /^\d+$/.test(String(e.value)));
-    const pluses = all(root, 'button').filter(e =>
-      labels(e).some(x => /^(?:Menge um 1 erhöhen|Menge erhöhen|Anzahl erhöhen|\+)$/i.test(x)) &&
-      !labels(e).some(x => /(?:kasse|checkout|bestellen|zahlung|bezahlen)/i.test(x)));
 
-    let quantity, button;
-    if (inputs.length > 1) return fail('QUANTITY_MULTIPLE_WIDGETS');
-    if (adds.length > 1) return fail('QUANTITY_MULTIPLE_ADD_CONTROLS');
-    if (inputs.length === 1) {
-      if (adds.length !== 0) return fail('QUANTITY_ADD_CONFLICT');
-      const input = inputs[0], aria = input.getAttribute('aria-valuenow');
-      const native = input.tagName === 'INPUT';
+    // Only fixed, shop-specific semantic patterns; never guess from arbitrary button position.
+    const semantic = e => ['data-testauto','data-testid','data-cs-override-id','id','class']
+      .map(k => norm(e.getAttribute(k)).replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase()).join(' ');
+    const cartMarker = e => /(?:basket|cart|warenkorb)/i.test(semantic(e)) ||
+      labels(e).some(x => /(?:^|\s)(?:Warenkorb|im Warenkorb)(?:\b|[.:])/i.test(x));
+    const hasQuantityMarker = e => /(?:quantity|qty|amount|count|stepper|basket|cart|warenkorb|menge|anzahl)/i.test(semantic(e));
+    const forbidden = e => labels(e).some(x => /(?:kasse|checkout|bestellen|zahlung|bezahlen)/i.test(x)) ||
+      /(?:checkout|payment|placeorder|place-order)/i.test(semantic(e));
+    const plusLabel = /^(?:(?:Menge|Anzahl|Stückzahl)(?: um 1)? erhöhen|\+)$/i;
+    const minusLabel = /^(?:(?:Menge|Anzahl|Stückzahl)(?: um 1)? (?:verringern|reduzieren|senken|verkleinern)|(?:Produkt |Artikel )?(?:aus (?:dem )?)Warenkorb entfernen|Entfernen|[-−–])$/i;
+    const strongPlus = e => labels(e).some(x => plusLabel.test(x) && x !== '+');
+    const strongMinus = e => labels(e).some(x => minusLabel.test(x) && !/^(?:Entfernen|[-−–])$/i.test(x));
+    const plus = e => !forbidden(e) && (labels(e).some(x => plusLabel.test(x)) ||
+      (hasQuantityMarker(e) && /(?:^|[\s_-])(?:increment|increase|plus)(?:$|[\s_-])/.test(semantic(e))));
+    const minus = e => !forbidden(e) && (labels(e).some(x => minusLabel.test(x)) ||
+      (hasQuantityMarker(e) && /(?:^|[\s_-])(?:decrement|decrease|minus|remove)(?:$|[\s_-])/.test(semantic(e))));
+    const pluses = buttons.filter(plus);
+    const minuses = buttons.filter(minus);
+    // Reject alternate visible add controls as well; a quantity selector before adding
+    // to the basket is not proof that a product is already in the basket.
+    const otherAdds = buttons.filter(e => !adds.includes(e) && (
+      labels(e).some(x => /^(?:In den Warenkorb|Produkt in den Warenkorb legen|Zum Warenkorb hinzufügen)$/i.test(x)) ||
+      (e.getAttribute('data-add-to-basket') !== null && !plus(e)) ||
+      /(?:^|[\s_-])add-to-basket(?:$|[\s_-])/.test(semantic(e)) && !plus(e)));
+    const amount = input => {
+      const aria = input.getAttribute('aria-valuenow'), native = input.tagName === 'INPUT';
       const value = native ? String(input.value) : String(aria);
-      if (!/^[1-9]\d{0,2}$/.test(value)) return fail('QUANTITY_VALUE_INVALID');
-      if (native && aria !== null && aria !== value) return fail('QUANTITY_VALUE_CONFLICT');
-      quantity = Number(value);
+      if (!/^[1-9]\d{0,2}$/.test(value)) return {code:'QUANTITY_VALUE_INVALID'};
+      if (native && aria !== null && aria !== value) return {code:'QUANTITY_VALUE_CONFLICT'};
+      if (labels(input).map(x=>x.match(cartLabel)).filter(Boolean).some(m=>m[1] && m[1]!==value))
+        return {code:'QUANTITY_VALUE_CONFLICT'};
+      return {quantity:Number(value)};
+    };
+
+    // A reloaded product can expose an unlabelled numeric input. Accept it only
+    // inside a small, unique +/- control with explicit cart or quantity evidence,
+    // not somewhere else in the product page. Never click the minus/remove control.
+    let localPair = null, localButtons = 0, localCart = false, localStrong = false, localForbidden = false;
+    if (widgets.length === 1) {
+      const input = widgets[0];
+      for (let parent = input.parentElement, depth = 0;
+          parent && parent !== root && depth < 4; parent = parent.parentElement, depth++) {
+        const nearby = buttons.filter(e => parent.contains(e));
+        localButtons = Math.max(localButtons,nearby.length);
+        if (nearby.some(forbidden)) { localForbidden = true; break; }
+        const inc = nearby.filter(plus), dec = nearby.filter(minus);
+        if (nearby.length !== 2 || inc.length !== 1 || dec.length !== 1 || inc[0] === dec[0]) continue;
+        // Checkout and other action buttons are excluded. Require either an
+        // explicit cart marker on this compact widget or the exact paired
+        // quantity labels used by a quantity stepper (not bare glyphs).
+        const marked = [input,parent,inc[0],dec[0]].some(cartMarker);
+        const strong = strongPlus(inc[0]) && strongMinus(dec[0]);
+        localCart = marked; localStrong = strong;
+        if (marked || strong) localPair = inc[0];
+        break;
+      }
+    }
+    const capped = n => Math.min(n,99);
+    // Export only bounded counters/booleans for this exact product, no raw
+    // labels, HTML, selectors, passwords, account data or other cart contents.
+    const diag = () => [
+      'W='+capped(widgets.length), 'L='+capped(inputs.length), 'A='+capped(adds.length),
+      'O='+capped(otherAdds.length), 'P='+capped(pluses.length), 'M='+capped(minuses.length),
+      'B='+capped(localButtons), 'C='+Number(localCart), 'S='+Number(localStrong),
+      'F='+Number(localForbidden), 'V='+capped(widgets.filter(w=>amount(w).quantity!==undefined).length)
+    ].join(',');
+    const bad = code => ({ok:false,code,diagnostic:diag()});
+    let quantity, button, readCode;
+    if (inputs.length > 1) return bad('QUANTITY_MULTIPLE_WIDGETS');
+    if (adds.length > 1) return bad('QUANTITY_MULTIPLE_ADD_CONTROLS');
+    if (inputs.length === 1) {
+      if (adds.length !== 0 || otherAdds.length !== 0) return bad('QUANTITY_ADD_CONFLICT');
+      const got = amount(inputs[0]);
+      if (got.code) return bad(got.code);
+      quantity = got.quantity;
+      readCode = 'READ_CART_INPUT';
       if (pluses.length === 1 && enabled(pluses[0])) button = pluses[0];
-    } else if (adds.length === 1 && pluses.length === 0 && enabled(adds[0]) && widgets.length === 0) {
-      // No quantity is interpreted as zero ONLY with the identified primary add control,
-      // with no other visible quantity-shaped widget or conflicting add/increment control.
-      quantity = 0; button = adds[0];
+    } else if (adds.length === 1 && otherAdds.length === 0 && pluses.length === 0 && minuses.length === 0 &&
+      enabled(adds[0]) && widgets.length === 0) {
+      // No quantity is interpreted as zero ONLY with the identified primary add control.
+      quantity = 0; button = adds[0]; readCode = 'READ_ZERO_ADD_PRESENT';
+    } else if (widgets.length === 1 && adds.length === 0 && otherAdds.length === 0 &&
+        localPair && !localForbidden && pluses.length === 1 && minuses.length === 1) {
+      const got = amount(widgets[0]);
+      if (got.code) return bad(got.code);
+      quantity = got.quantity;
+      readCode = 'READ_CART_STEPPER';
+      if (enabled(localPair)) button = localPair;
     } else {
-      if (widgets.length > 0) return fail('QUANTITY_WIDGET_LABEL_UNKNOWN');
-      if (pluses.length > 0) return fail('QUANTITY_PLUS_WITHOUT_WIDGET');
-      if (adds.length === 1) return fail('QUANTITY_ADD_DISABLED');
-      return fail('QUANTITY_WIDGET_MISSING');
+      if (widgets.length > 0) return bad('QUANTITY_WIDGET_LABEL_UNKNOWN');
+      if (pluses.length > 0) return bad('QUANTITY_PLUS_WITHOUT_WIDGET');
+      if (adds.length === 1) return bad('QUANTITY_ADD_DISABLED');
+      return bad('QUANTITY_WIDGET_MISSING');
     }
 
-    if (mode === 'read') return success(quantity === 0 ? 'READ_ZERO_ADD_PRESENT' : 'READ_CART_INPUT', quantity);
+    if (mode === 'read') return success(readCode, quantity);
     if (mode !== 'click') return fail('INVALID_MODE');
     if (!Number.isInteger(p.before) || p.before < 0 || p.before >= p.target || quantity !== p.before)
       return fail('PRECONDITION_CHANGED');
-    if (!button || !enabled(button)) return fail('ADD_CONTROL_UNKNOWN');
+    if (!button || !enabled(button)) return bad('ADD_CONTROL_UNKNOWN');
     // In one evaluation, re-check product, current count, unique control, visibility and obstruction,
     // then dispatch exactly one click. Native code writes the attempt before calling this script.
     button.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
