@@ -11,7 +11,10 @@ function environment(options={}) {
     pack='500 g', sku=product.sku, quantity=null, noAdd=false, extraAdd=false,
     extraInput=false, wrongAdd=false, hidden=false, disabled=false, obscured=false,
     login=false, loginLink=false, missingCart=false, dialog=false, ready='complete',
-    plusCount=1, simultaneousAdd=false, outsideAdd=false, quantityKind="input", linkedLabel=false, labelledBy=false, unknownWidget=false, ariaValue=null} = options;
+    plusCount=1, simultaneousAdd=false, outsideAdd=false, quantityKind="input", linkedLabel=false, labelledBy=false, unknownWidget=false, ariaValue=null, unlabelled=false, minusCount=0,
+    bareGlyphs=false, cartMarker=false, separateMinus=false, alternateAdd=false,
+    quantityLabel='Anzahl im Warenkorb', minusLabel='Menge um 1 verringern', checkoutControl=false,
+    plusSemantic=null, minusSemantic=null} = options;
   function node(tag, innerText='', attrs={}) {
     return {nodeType:1, tagName:tag.toUpperCase(), innerText, attrs, isConnected:true, style:{},
       children:[], parentElement:null, clicks:0,
@@ -41,7 +44,7 @@ function environment(options={}) {
   const root=body.append(node('div','',{'data-product-basic-info':'','data-productid':sku}));
   const head=root.append(node('h1',title));
   root.append(node('span',pack));
-  const panel=root.append(node('div'));
+  const panel=root.append(node('div','',cartMarker?{'data-testauto':'basket-quantity'}:{}));
   const buttons=[];
   const add=(container,wrong=false)=>{
     const b=container.append(node('button','In den Warenkorb',{'data-add-to-basket':'','data-testauto':'productbasket','data-cs-override-id':'add-to-basket-'+(wrong?'9999999':product.sku),'aria-label':'Produkt in den Warenkorb legen'}));
@@ -52,12 +55,13 @@ function environment(options={}) {
   if (outsideAdd) add(body.append(node('div')),false);
   function input(value) {
     const attrs={};
-    if (!linkedLabel && !labelledBy) attrs['aria-label']='Anzahl im Warenkorb';
+    if (!unlabelled && !linkedLabel && !labelledBy) attrs['aria-label']=quantityLabel;
     if (labelledBy) {
       const label=panel.append(node('span','Anzahl im Warenkorb',{id:'qty-label'}));
       attrs['aria-labelledby']=label.attrs.id;
     }
     if (quantityKind==='spinbutton') {attrs.role='spinbutton'; attrs['aria-valuenow']=String(value)}
+    else if (unlabelled) attrs.type='number';
     if (ariaValue!==null) attrs['aria-valuenow']=String(ariaValue);
     const el=panel.append(node(quantityKind==='spinbutton'?'div':'input','',attrs));
     el.value=String(value);
@@ -69,7 +73,10 @@ function environment(options={}) {
   if (quantity!==null) {
     qtyInput=input(quantity);
     if(extraInput) input(quantity);
-    for(let i=0;i<plusCount;i++)buttons.push(panel.append(node('button','+',{'aria-label':'Menge um 1 erhöhen','title':'Menge erhöhen'})));
+    for(let i=0;i<plusCount;i++)buttons.push(panel.append(node('button',plusSemantic?'':'+',plusSemantic?{'data-testauto':plusSemantic}:bareGlyphs?{}:{'aria-label':'Menge um 1 erhöhen','title':'Menge erhöhen'})));
+    for(let i=0;i<minusCount;i++)buttons.push((separateMinus?root:panel).append(node('button',minusSemantic?'':'−',minusSemantic?{'data-testauto':minusSemantic}:bareGlyphs?{}:{'aria-label':minusLabel})));
+    if (alternateAdd) buttons.push(root.append(node('button','In den Warenkorb',{})));
+    if (checkoutControl) buttons.push(panel.append(node('button','Zur Kasse',{})));
   }
   for(const b of buttons){b.hidden=hidden;b.disabled=disabled}
   const document={readyState:ready,querySelectorAll:s=>body.querySelectorAll(s),getElementById:id=>body.querySelectorAll('[id]').find(n=>n.attrs.id===id),elementFromPoint:()=>obscured ? head : buttons[0]};
@@ -155,4 +162,46 @@ test('never infer zero from an unidentified input widget or a conflicting value'
   const f=environment({quantity:1,ariaValue:2});
   assert.equal(f.call('click',{...product,before:1}).code,'QUANTITY_VALUE_CONFLICT');
   assert.equal(f.totalClicks(),0);
+});
+
+test('unlabelled positive quantity must belong to exactly one compact quantity stepper',()=>{
+  const e=environment({quantity:1,unlabelled:true,minusCount:1});
+  assert.deepEqual(e.call('read'),{ok:true,code:'READ_CART_STEPPER',quantity:1});
+  assert.equal(e.totalClicks(),0);
+  assert.equal(e.call('click',{...product,before:1}).code,'CLICK_DISPATCHED');
+  assert.equal(e.buttons[0].clicks,1);
+  assert.equal(e.buttons[1].clicks,0);
+  e.qtyInput.value='2';
+  assert.equal(e.call('click',{...product,before:1}).code,'PRECONDITION_CHANGED');
+  assert.equal(e.totalClicks(),1);
+});
+test('bare glyphs or semantic markers require explicit cart evidence',()=>{
+  const bare=environment({quantity:1,unlabelled:true,minusCount:1,bareGlyphs:true});
+  assert.equal(bare.call('read').code,'QUANTITY_WIDGET_LABEL_UNKNOWN');
+  assert.equal(bare.totalClicks(),0);
+  for (const options of [{bareGlyphs:true},{plusSemantic:'quantity-increment',minusSemantic:'quantity-decrement'}]) {
+    const e=environment({quantity:1,unlabelled:true,minusCount:1,cartMarker:true,...options});
+    assert.equal(e.call('read').code,'READ_CART_STEPPER');
+    assert.equal(e.call('click',{...product,before:1}).code,'CLICK_DISPATCHED');
+    assert.equal(e.buttons[1].clicks,0);
+  }
+});
+test('uncertain stepper scopes, add conflicts, checkout controls and duplicate candidates never mutate',()=>{
+  for (const options of [
+    {minusCount:0},{minusCount:2},{minusCount:1,extraInput:true},{minusCount:1,separateMinus:true},
+    {minusCount:1,alternateAdd:true},{minusCount:1,simultaneousAdd:true},{minusCount:1,checkoutControl:true},
+    {minusCount:1,plusCount:2}
+  ]) {
+    const e=environment({quantity:1,unlabelled:true,...options});
+    const result=e.call('click',{...product,before:1});
+    assert.equal(result.ok,false,JSON.stringify(options));
+    assert.match(result.diagnostic,/^W=\d{1,2},L=\d{1,2},A=\d{1,2},O=\d{1,2},P=\d{1,2},M=\d{1,2},B=\d{1,2},C=[01],S=[01],F=[01],V=\d{1,2}$/);
+    assert.equal(e.totalClicks(),0);
+  }
+});
+test('explicit cart quantity labels with an embedded count must agree with actual value',()=>{
+  const e=environment({quantity:1,quantityLabel:'Menge im Warenkorb: 1'});
+  assert.equal(e.call('read').code,'READ_CART_INPUT');
+  e.qtyInput.value='2';
+  assert.equal(e.call('read').code,'QUANTITY_VALUE_CONFLICT');
 });
