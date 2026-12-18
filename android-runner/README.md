@@ -1,4 +1,4 @@
-# James Android Runner – Coop-Praxistest 0.2.2
+# James Android Runner – Coop-Praxistest 0.3.0
 
 Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
 Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
@@ -12,8 +12,9 @@ Der nächste Tablet-Bericht bestätigte ein dauerhaft vorhandenes, aber nicht
 wie erwartet beschriftetes Mengenfeld beim erneuten Laden (0.2.1:
 QUANTITY_WIDGET_LABEL_UNKNOWN, null Klicks). 0.2.2 ergänzt die strikt
 lokale Prüfung eines Mengenreglers des exakten Artikels.
-Keine Änderung an PWA, Railway, Browserbase oder Galaxus.
-0.2.2 ist ein normales Update von 0.2.0/0.2.1 (gleiches Zertifikat).
+Der Nutzer hat 0.2.2 am 18.12.2026 im echten Warenkorb abgenommen: 5 fehlende Packungen ergänzt, korrekte Gesamtmengen 2 / 1 / 3 und 0 Klicks beim erneuten Lauf.
+0.3.0 ist ein normales Update von 0.2.x (gleiches Zertifikat). Die neue API-Anbindung ist im Entwicklungsbranch vorbereitet; die laufende Railway-App ist unverändert.
+Siehe [James Runner – Architektur und Testablauf](../docs/ANDROID_RUNNER.md).
 
 ## Installation und Signierung (einmalig)
 
@@ -143,8 +144,7 @@ beobachtet. Die Anzeige beim angemeldeten Tablet-Konto wird erst live geprüft.
 
 Nur Netzwerkberechtigung. Cookies liegen im app-lokalen WebView-Speicher.
 Kein nativer JavaScript-Bridge, kein Auslesen von Passwörtern oder Cookies,
-kein Export von HTML oder Screenshots, kein Backend-/API-Zugriff,
-keine Shop-API, keine KI oder Fernsteuerung. Keine UA-Maskierung.
+kein Export von HTML oder Screenshots. Ab 0.3 begrenzte native HTTPS-Auftrags-API zu James, separat vom WebView, mit widerrufbarem Gerätezugang. Keine Shop-API, keine KI oder frei programmierbare Fernsteuerung. Keine UA-Maskierung.
 Top-Level-URLs auf Coop/Supercard-Domains beschränkt; im Lauf nur zur exakten
 Produkt-URL der aktuellen Testposition. Prüfbericht mit Statuscodes, SKU,
 Mengen und Zeit, Android-/WebView-Version. Kein Konto, Adressen, Zugangsdaten
@@ -164,9 +164,9 @@ java -cp /tmp/runner-test ch.james.runner.RunnerPlanTest
 gradle --no-daemon -p android-runner :app:assembleRelease
 ```
 
-## Nächster Schritt nach Abnahme
+## Stufe 0.3: James-Anbindung
 
-Optional direkte Abgleichmöglichkeit der separaten Warenkorbansicht, danach
-begrenzte authentifizierte Aufträge über James/Railway mit lokalem Geräte-Token,
-WebView im Vordergrund. Keine eingehenden Ports. Keine produktive Änderung
-oder Bestellabschluss im vorliegenden Prototyp.
+Der lokale Test bleibt verfügbar. Für dynamische Aufträge benötigt das Tablet
+eine freigegebene James-Testumgebung und einen Gerätezugangscode.
+Siehe die Architektur- und Inbetriebnahmeanleitung im Repository.
+Keine produktive Änderung oder Bestellabschluss im vorliegenden Prototyp.
