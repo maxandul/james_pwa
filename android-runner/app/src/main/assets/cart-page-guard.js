@@ -58,9 +58,22 @@
     const idSelector='[data-productid],[data-product-id]';
     const ids=e=>[e.getAttribute('data-productid'),e.getAttribute('data-product-id')].filter(x=>x!==null);
     const idNodes=main?all(main,idSelector):[];
-    const nameMatches=(row,p)=>all(row,'a,h2,h3,span,strong,p,div,[role="heading"]')
-      .some(e=>norm(e.innerText)===p.name);
+    // The real Coop cart displays e.g. "Barilla Spaghetti No. 5 (500g)".
+    // Match the entire base name and a single parenthesized numeric pack size,
+    // not substrings, fuzzy labels or arbitrary prefixes.
+    const titleEvidence=(row,p)=>{
+      const texts=all(row,'a,h2,h3,span,strong,p,div,[role="heading"]').map(e=>norm(e.innerText));
+      const suffixes=texts.filter(t=>t.startsWith(p.name))
+        .map(t=>t.slice(p.name.length).trim().match(/^\(([1-9]\d{0,4})\s*(g|kg|l|ml|cl)\)$/i))
+        .filter(Boolean).map(m=>m[1]+' '+m[2].toLowerCase());
+      return {name:texts.includes(p.name)||suffixes.length>0,
+        combined:suffixes.includes(p.pack),conflict:suffixes.some(pack=>pack!==p.pack)};
+    };
+    const nameMatches=(row,p)=>titleEvidence(row,p).name;
     const packMatches=(row,p)=>{
+      const title=titleEvidence(row,p);
+      if(title.conflict) return false;
+      if(title.combined) return true;
       const parts=p.pack.split(' ');
       const pack=new RegExp('(^|[^0-9.,])'+parts[0]+'\\s*'+parts[1]+'(?![\\w])','i');
       return all(row,'span,p,div,dd,dt,strong,small,li').some(e=>{
@@ -71,10 +84,36 @@
     const widgets=row=>all(row,'input,[role="spinbutton"]').filter(e=>labels(e).some(x=>label.test(x))||
       e.getAttribute('type')==='number'||e.getAttribute('role')==='spinbutton'||
       /^(numeric|decimal)$/i.test(norm(e.getAttribute('inputmode')))||/^\d+$/.test(String(e.value)));
+    // The real cart also visibly uses a +/- stepper. In an already identified
+    // item row, a single numeric field enclosed with exactly one increment
+    // and one decrement control is independent quantity evidence. No click.
+    const semantic=e=>['data-testauto','data-testid','data-cs-override-id','id','class']
+      .map(k=>norm(e.getAttribute(k)).replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase()).join(' ');
+    const quantityMarker=e=>/(?:quantity|qty|amount|count|stepper|basket|cart|warenkorb|menge|anzahl)/i.test(semantic(e));
+    const forbidden=e=>labels(e).some(x=>/(?:kasse|checkout|bestellen|zahlung|bezahlen)/i.test(x))||
+      /(?:checkout|payment|placeorder|place-order)/i.test(semantic(e));
+    const plusLabel=/^(?:(?:Menge|Anzahl|Stückzahl)(?: um 1)? erhöhen|\+)$/i;
+    const minusLabel=/^(?:(?:Menge|Anzahl|Stückzahl)(?: um 1)? (?:verringern|reduzieren|senken|verkleinern)|[-−–])$/i;
+    const plus=e=>!forbidden(e)&&(labels(e).some(x=>plusLabel.test(x))||
+      (quantityMarker(e)&&/(?:^|[\s_-])(?:increment|increase|plus)(?:$|[\s_-])/.test(semantic(e))));
+    const minus=e=>!forbidden(e)&&(labels(e).some(x=>minusLabel.test(x))||
+      (quantityMarker(e)&&/(?:^|[\s_-])(?:decrement|decrease|minus)(?:$|[\s_-])/.test(semantic(e))));
+    const stepper=(row,field)=>{
+      // Not the entire product row: the separate remove-item or checkout
+      // control must never be mistaken for a quantity decrement.
+      for(let parent=field.parentElement,depth=0;parent&&parent!==row&&depth<4;parent=parent.parentElement,depth++){
+        const buttons=all(parent,'button,[role="button"]');
+        if(buttons.some(forbidden))return false;
+        if(buttons.length!==2)continue;
+        const inc=buttons.filter(plus),dec=buttons.filter(minus);
+        if(inc.length===1&&dec.length===1&&inc[0]!==dec[0])return true;
+      }
+      return false;
+    };
     // Numeric diagnostic of the *current target*, never arbitrary cart contents.
     // Links with query/hash and hidden links are diagnostic only, not proof.
     const cap=n=>Math.min(n,99);
-    let recognized=0, quantityFields=0, probeTarget=targets[0];
+    let recognized=0, quantityFields=0, stepperFields=0, probeTarget=targets[0];
     const diag=()=>{
       const p=probeTarget;
       const named=rows.filter(row=>nameMatches(row,p));
@@ -87,7 +126,7 @@
         'H='+cap(visibleLinks.filter(e=>skuLink(e,false)===p.sku).length),
         'U='+cap(main?Array.from(main.querySelectorAll('a[href]')).filter(e=>skuLink(e,false)===p.sku).length:0),
         'N='+cap(named.length),'P='+cap(packed.length),'W='+cap(candidateFields.length),
-        'F='+cap(candidateFields.filter(e=>labels(e).some(x=>label.test(x))).length)].join(',');
+        'F='+cap(candidateFields.filter(e=>labels(e).some(x=>label.test(x))).length),'S='+cap(stepperFields)].join(',');
     };
     const bad=code=>({ok:false,code,diagnostic:diag()});
     if(mains.length!==1||!rows.length) return bad('CART_SCOPE_UNKNOWN');
@@ -121,7 +160,9 @@
       quantityFields+=candidates.length;
       if(candidates.length!==1) return bad('CART_QUANTITY_UNKNOWN');
       const field=candidates[0], matchesLabel=labels(field).map(x=>x.match(label)).filter(Boolean);
-      if(!matchesLabel.length) return bad('CART_QUANTITY_LABEL_UNKNOWN');
+      const paired=stepper(row,field);
+      if(paired) stepperFields++;
+      if(!matchesLabel.length&&!paired) return bad('CART_QUANTITY_LABEL_UNKNOWN');
       const aria=field.getAttribute('aria-valuenow'), value=field.tagName==='INPUT'?String(field.value):String(aria);
       if(!/^[1-9]\d{0,2}$/.test(value)||(aria!==null&&aria!==value)||
          matchesLabel.some(m=>m[1]&&m[1]!==value)) return bad('CART_QUANTITY_CONFLICT');
