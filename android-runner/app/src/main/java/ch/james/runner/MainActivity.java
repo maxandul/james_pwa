@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -36,6 +37,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -71,14 +73,17 @@ public final class MainActivity extends Activity {
     private WebView web;
     private LinearLayout root;
     private TextView status, domain;
-    private Button primary, back, home, save, stop, report;
+    private Button primary, back, home, save, stop, report, cartButton;
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private RunnerPlan plan;
-    private int index, generation, evaluation, afterReloadRetries, probeLogCount;
+    private int index, generation, evaluation, readRetries, probeLogCount;
     private final RunnerPlan.StableRead stable = new RunnerPlan.StableRead();
     private long deadline;
     private boolean canStart, rendererGone, active, closingForLogin, committed, started, probeScheduled, evalInFlight;
+    private String cartScript;
+    private boolean cartReading;
+    private int cartCheckGeneration;
     private String lastReadCode = "PAGE_NOT_READY", lastProbeState = "", script, receipt = "";
 
     @Override public void onCreate(Bundle savedInstanceState) {
@@ -97,6 +102,12 @@ public final class MainActivity extends Activity {
             for (int n; (n = in.read(buffer)) != -1;) bytes.write(buffer, 0, n);
             script = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
         } catch (Exception e) { script = null; }
+        try (InputStream in = getAssets().open("cart-page-guard.js")) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (int n; (n = in.read(buffer)) != -1;) bytes.write(buffer, 0, n);
+            cartScript = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) { cartScript = null; }
 
         buildUi();
         configureWebView();
@@ -130,7 +141,7 @@ public final class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
         header.setPadding(dp(14), dp(8), dp(14), dp(4));
-        TextView title = label("James Runner 0.3.2 · Coop", 20);
+        TextView title = label("James Runner 0.4.0 · Coop", 20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         header.addView(title);
         domain = label("coop.ch", 12);
@@ -162,13 +173,15 @@ public final class MainActivity extends Activity {
         buttons.addView(save);
         stop = button("Stopp", v -> stopRun("USER_STOP"));
         buttons.addView(stop);
+        cartButton = button("Warenkorb prüfen", v -> startCartCheck());
+        buttons.addView(cartButton);
         report = button("Prüfbericht", v -> showReport());
         buttons.addView(report);
         scroll.addView(buttons);
         header.addView(scroll);
         root.addView(header);
         web = new WebView(this);
-        web.setOnTouchListener((view, event) -> active);
+        web.setOnTouchListener((view, event) -> active || cartReading);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         root.requestApplyInsets();
@@ -215,6 +228,7 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (cartReading) endCartCheck("CART_NAVIGATION_CHANGED", "", false);
                 if (!navigationAllowed(url)) {
                     view.stopLoading();
                     if (active) stopRun("NAVIGATION_BLOCKED");
@@ -250,6 +264,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 rendererGone = true;
+                if (cartReading) endCartCheck("CART_RENDERER_STOPPED", "", false);
                 if (active) stopRun("RENDERER_STOPPED");
                 root.removeView(view); view.destroy();
                 web = null;
@@ -292,6 +307,8 @@ public final class MainActivity extends Activity {
         stop.setEnabled(active);
         back.setEnabled(idle);
         report.setEnabled(!active && !apiBusy);
+        cartButton.setEnabled(idle && canStart && !unresolved && cartScript!=null &&
+            !prefs.getString("last_verified_targets","").isEmpty());
         connectButton.setEnabled(idle && !unresolved);
         fetchButton.setEnabled(idle && canStart && !unresolved && !prefs.getString("api_origin","").isEmpty());
         resultButton.setEnabled(!active && !apiBusy && !prefs.getString("pending_result","").isEmpty());
@@ -382,12 +399,15 @@ public final class MainActivity extends Activity {
         products = list.clone(); remoteOrder = job; diagnoseOnly = readOnly;
         plan = new RunnerPlan(Arrays.stream(products).mapToInt(p -> p.quantity).toArray());
         active = true; generation++;
-        receipt = "James Runner 0.3.2\n" + Instant.now() + (readOnly ? " DIAGNOSIS_STARTED " : " TEST_STARTED ")
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        receipt = "James Runner 0.4.0\n" + Instant.now() + (readOnly ? " DIAGNOSIS_STARTED " : " TEST_STARTED ")
             + (job==null ? UUID.randomUUID().toString() : job.id)
             + (readOnly ? "\nKonto durch Bedienperson bestätigt. Nur lesen, keine Warenkorbänderung."
                 : "\nKonto durch Bedienperson bestätigt. Zielmengen: " + totalsText() + "."
                     + (job==null ? "\nLOKALER_TEST" : "\nJAMES_AUFTRAG"));
-        if (!prefs.edit().putBoolean("active", true).putString("receipt", receipt).commit()) {
+        SharedPreferences.Editor startRecord = prefs.edit().putBoolean("active", true).putString("receipt", receipt);
+        if (!readOnly) startRecord.remove("last_verified_targets");
+        if (!startRecord.commit()) {
             stopRun("RECEIPT_WRITE_FAILED"); return;
         }
         web.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
@@ -472,6 +492,7 @@ public final class MainActivity extends Activity {
                 String state=answer.optString("state","");
                 String msg=state.equals("idle") ? "Kein Auftrag vorhanden. Erstelle ein Coop-Vorhaben in James."
                     : state.equals("expired") ? "Der Auftrag ist abgelaufen. Bitte in James verwerfen."
+                    : state.equals("update_required") ? "Dieser Auftrag benötigt einen neueren Runner. Nicht gestartet."
                     : "Ein Auftrag muss zuerst in James geprüft werden.";
                 message(msg,idleAction());return;
             }
@@ -480,7 +501,7 @@ public final class MainActivity extends Activity {
             if(!resumed) return;
             confirm("Auftrag aus James übernehmen",
                 "Bestätige das richtige Coop-Konto und die folgenden Gesamtmengen:\n\n"
-                +targetsText(order.products)+"\n\nEs werden nur fehlende Packungen ergänzt. Kein Checkout und keine Bestellung.",
+                +targetsText(order.products)+"\n\nBereits vorhandene Packungen zählen mit. Liegt eine Menge über dem Ziel, stoppt der Runner. Keine automatische Entfernung, kein Checkout und keine Bestellung.",
                 "Auftrag starten",()->claimOrder(order));
         });
     }
@@ -522,7 +543,9 @@ public final class MainActivity extends Activity {
                 throw new IllegalStateException("RESULT_CLEAR_FAILED");
             log("JAMES_RESULT_ACCEPTED");
             remoteOrder=null;
-            message("Ergebnis an James zurückgemeldet. Bitte den echten Coop-Warenkorb prüfen. Keine Bestellung.",idleAction());
+            boolean verified="verified".equals(new JSONObject(data).optString("status"));
+            message(verified ? "Ergebnis an James zurückgemeldet. Öffne den echten Coop-Warenkorb und tippe auf «Warenkorb prüfen». Keine Bestellung."
+                : "Stopp an James zurückgemeldet. Prüfe den echten Coop-Warenkorb manuell, bevor du einen neuen Auftrag startest.",idleAction());
         });
     }
 
@@ -546,7 +569,12 @@ public final class MainActivity extends Activity {
     }
 
     private void beginRead(ReadKind kind, int i) {
+        beginRead(kind,i,false);
+    }
+
+    private void beginRead(ReadKind kind, int i, boolean retry) {
         if (!active || rendererGone) return;
+        if (!retry) readRetries=0;
         invalidateWork();
         web.stopLoading();
         index = i; readKind = kind; phase = Phase.READING;
@@ -584,14 +612,16 @@ public final class MainActivity extends Activity {
 
     private void onReadTimeout() {
         if (!active) return;
-        if (phase == Phase.READING && readKind == ReadKind.AFTER_RELOAD && afterReloadRetries == 0) {
-            // Retry only the read, never the pending click. No plan state changes here.
-            afterReloadRetries++;
-            if (!log("READ_RETRY AFTER_RELOAD SKU " + products[index].sku
+        if (phase == Phase.READING && readRetries == 0 &&
+            (readKind == ReadKind.AFTER_RELOAD || "PAGE_NOT_READY".equals(lastReadCode) ||
+                "PRODUCT_SCOPE_UNKNOWN".equals(lastReadCode))) {
+            // A bounded new navigation for a read only. A click is never retried.
+            readRetries++;
+            if (!log("READ_RETRY " + readKind.name() + " SKU " + products[index].sku
                 + " [" + lastReadCode + "] – ausschliesslich erneut lesen")) {
                 stopRun("RECEIPT_WRITE_FAILED"); return;
             }
-            beginRead(ReadKind.AFTER_RELOAD, index);
+            beginRead(readKind, index, true);
             return;
         }
         stopRun("READ_TIMEOUT_" + readStage() + "_" + lastReadCode);
@@ -734,6 +764,7 @@ public final class MainActivity extends Activity {
                 stopRun("RECEIPT_WRITE_FAILED"); return;
             }
             invalidateWork(); active = false; phase = Phase.IDLE;
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             prefs.edit().putBoolean("active", false).commit();
             web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             message("Produkt und Menge erkannt: " + quantity + ". 0 Klicks. Bitte Prüfbericht kopieren.", idleAction());
@@ -746,7 +777,7 @@ public final class MainActivity extends Activity {
             }
             // Let the optimistic UI settle before leaving the page. The separate
             // fresh read is still required before the next mutation.
-            afterReloadRetries = 0;
+            readRetries = 0;
             beginRead(ReadKind.AFTER_RELOAD, index);
             return;
         }
@@ -759,25 +790,32 @@ public final class MainActivity extends Activity {
                 case BASELINE:
                     plan.recordBaseline(index, quantity);
                     if (index + 1 < products.length) beginRead(ReadKind.BASELINE, index + 1);
-                    else next();
+                    else {
+                        if (!log("BASELINE_COMPLETE – " + plan.missing() + " fehlende Packungen; vorhandene Mengen berücksichtigt")) {
+                            stopRun("RECEIPT_WRITE_FAILED"); return;
+                        }
+                        next();
+                    }
                     break;
                 case PRE_CLICK:
-                    plan.claimClick(index, quantity);
-                    // Persist before potentially mutating. A timeout or process death never retries this click.
-                    if (!log("ATTEMPT " + plan.attempts() + " SKU " + p.sku + " Vorher " + quantity + " Erwartet " + (quantity + 1))) {
-                        stopRun("RECEIPT_WRITE_FAILED"); return;
-                    }
-                    invalidateWork();
-                    phase = Phase.CLICKING;
-                    message(targetText() + ". Fehlende Packung hinzufügen …", "Läuft");
-                    evaluate("click", quantity);
+                    dispatchClick(quantity);
                     break;
                 case AFTER_RELOAD:
                     plan.verifyClick(index, quantity);
                     if (!log("AUTO_CONFIRMED SKU " + p.sku + " Menge " + quantity + " nach Neuladen")) {
                         stopRun("RECEIPT_WRITE_FAILED"); return;
                     }
-                    next();
+                    // The previous click is confirmed after a fresh reload and
+                    // stable read. For the SAME SKU only, avoid another redundant
+                    // reload; the guard rechecks identity, amount and control in
+                    // the subsequent click evaluation itself.
+                    if (plan.nextIndex()==index) {
+                        if (!log("PRE_CLICK_REUSE SKU " + p.sku + " Menge " + quantity + " – frisch nach Neuladen")) {
+                            stopRun("RECEIPT_WRITE_FAILED"); return;
+                        }
+                        readKind=ReadKind.PRE_CLICK;
+                        dispatchClick(quantity);
+                    } else next();
                     break;
                 case FINAL:
                     plan.verifyFinal(index, quantity);
@@ -786,6 +824,19 @@ public final class MainActivity extends Activity {
                     break;
             }
         } catch (IllegalStateException e) { stopRun(safeCode(e.getMessage())); }
+    }
+
+    private void dispatchClick(int quantity) {
+        Product p=products[index];
+        if (diagnoseOnly || !exactProduct(web.getUrl(),p)) { stopRun("PRECONDITION_CHANGED"); return; }
+        plan.claimClick(index,quantity);
+        if (!log("ATTEMPT " + plan.attempts() + " SKU " + p.sku + " Vorher " + quantity + " Erwartet " + (quantity + 1))) {
+            stopRun("RECEIPT_WRITE_FAILED"); return;
+        }
+        invalidateWork();
+        phase=Phase.CLICKING;
+        message(targetText() + ". Fehlende Packung hinzufügen …", "Läuft");
+        evaluate("click",quantity);
     }
 
     private void next() {
@@ -804,13 +855,101 @@ public final class MainActivity extends Activity {
             stopRun("RECEIPT_WRITE_FAILED"); return;
         }
         invalidateWork(); active = false; phase = Phase.IDLE;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs.edit().putBoolean("active", false).commit();
         web.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
         CookieManager.getInstance().flush();
+        rememberVerifiedTargets();
         retainResult(true,"AUTO_PRODUCT_QUANTITIES_VERIFIED");
-        message("Zielmengen automatisch geprüft: " + totalsText() + ". " + plan.attempts()
-            + " Klick(s). Öffne zur unabhängigen Abnahme den echten Warenkorb. Keine Bestellung.", "Erneut prüfen / vorbereiten");
+        message("Zielmengen auf Produktseiten geprüft: " + totalsText() + ". " + plan.attempts()
+            + " Klick(s). Öffne den echten Coop-Warenkorb und tippe auf «Warenkorb prüfen». Keine Bestellung.", "Erneut prüfen / vorbereiten");
         if(remoteOrder!=null && resumed) sendResult();
+    }
+
+    private void rememberVerifiedTargets() {
+        try {
+            JSONArray targets=new JSONArray();
+            for(Product p:products) targets.put(new JSONObject().put("sku",p.sku)
+                .put("name",p.name).put("pack",p.pack).put("quantity",p.quantity));
+            if (!prefs.edit().putString("last_verified_targets",targets.toString()).commit())
+                log("CART_CHECK_TARGET_SAVE_FAILED");
+        } catch(Exception e) { log("CART_CHECK_TARGET_SAVE_FAILED"); }
+    }
+
+    private boolean exactCart(String raw) {
+        try {
+            URI u=new URI(raw);
+            return "https".equals(u.getScheme()) && ("coop.ch".equals(u.getHost())||"www.coop.ch".equals(u.getHost()))
+                && u.getUserInfo()==null && (u.getPort()==-1||u.getPort()==443)
+                && u.getQuery()==null && u.getFragment()==null
+                && u.getPath().matches("/de/(cart|warenkorb)/?");
+        } catch(Exception e) { return false; }
+    }
+
+    private void startCartCheck() {
+        if(active||apiBusy||unresolved()||rendererGone||!resumed||cartScript==null) return;
+        if(!exactCart(web.getUrl())) {
+            log("CART_URL_NOT_SUPPORTED – keine Auswertung; keine Änderung");
+            message("Öffne zuerst im Coop-Browser die vollständige Warenkorbseite (nicht die Miniansicht). Tippe dann erneut auf «Warenkorb prüfen».",idleAction());
+            return;
+        }
+        try {
+            JSONArray targets=new JSONArray(prefs.getString("last_verified_targets",""));
+            if(targets.length()<1||targets.length()>RunnerPlan.MAX_PRODUCTS) throw new IllegalStateException();
+            final String url=web.getUrl();
+            cartReading=true; apiBusy=true;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            int epoch=++cartCheckGeneration;
+            message("Warenkorbseite lesen – keinerlei Änderungen …",idleAction());
+            handler.postDelayed(()->{
+                if(cartReading&&epoch==cartCheckGeneration) endCartCheck("CART_READ_TIMEOUT","",false);
+            },20000);
+            probeCart(targets,url,epoch,false);
+        } catch(Exception e) { endCartCheck("CART_TARGETS_INVALID","",false); }
+    }
+
+    private boolean cartQuantitiesMatch(JSONArray expected,JSONArray actual) throws Exception {
+        if(actual==null||actual.length()!=expected.length()) return false;
+        for(int i=0;i<expected.length();i++) {
+            JSONObject e=expected.getJSONObject(i), a=actual.getJSONObject(i);
+            if(a.length()!=2||!e.getString("sku").equals(a.get("sku"))||
+                !(a.get("quantity") instanceof Integer)||e.getInt("quantity")!=a.getInt("quantity")) return false;
+        }
+        return true;
+    }
+
+    private void probeCart(JSONArray targets,String url,int epoch,boolean second) {
+        if(!cartReading||epoch!=cartCheckGeneration) return;
+        if(!resumed||web==null||!url.equals(web.getUrl())||!exactCart(url)) {
+            endCartCheck("CART_NAVIGATION_CHANGED","",false); return;
+        }
+        try {
+            web.evaluateJavascript(cartScript+"("+targets+")",value->{
+                if(!cartReading||epoch!=cartCheckGeneration) return;
+                if(!resumed||web==null||!url.equals(web.getUrl())) {endCartCheck("CART_NAVIGATION_CHANGED","",false);return;}
+                try {
+                    JSONObject r=new JSONObject(value);
+                    String code=safeCode(r.optString("code","CART_RESPONSE_INVALID"));
+                    if(!code.startsWith("CART_")) code="CART_RESPONSE_INVALID";
+                    String diag=r.optString("diagnostic","");
+                    if(!diag.matches("M=[0-9]{1,2},R=[0-9]{1,2},L=[0-9]{1,2},T=[0-9]{1,2},Q=[0-9]{1,2}")) diag="";
+                    if(!r.optBoolean("ok")||!"CART_MATCH".equals(code)||
+                        !cartQuantitiesMatch(targets,r.optJSONArray("quantities"))) {
+                        endCartCheck("CART_MATCH".equals(code)?"CART_RESPONSE_INVALID":code,diag,false);return;
+                    }
+                    if(second) endCartCheck("AUTO_CART_PAGE_QUANTITIES_VERIFIED",diag,true);
+                    else handler.postDelayed(()->probeCart(targets,url,epoch,true),5000);
+                } catch(Exception e) { endCartCheck("CART_RESPONSE_INVALID","",false); }
+            });
+        } catch(Exception e) { endCartCheck("CART_SCRIPT_FAILED","",false); }
+    }
+
+    private void endCartCheck(String code,String diag,boolean matched) {
+        cartReading=false; apiBusy=false; cartCheckGeneration++;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        log(code+(diag.isEmpty()?"":" ["+diag+"]")+" – separate Warenkorbseite; nur gelesen");
+        message(matched ? "Separate Warenkorbseite: alle Zielmengen zweimal übereinstimmend gelesen. Keine Bestellung."
+            : "Warenkorbseitenprüfung: "+code+". Bitte Warenkorb manuell prüfen; keine Änderung und keine erneute Ausführung.",idleAction());
     }
 
     private void stopRun(String code) {
@@ -823,6 +962,7 @@ public final class MainActivity extends Activity {
                 + (plan == null ? 0 : plan.attempts()) + " · Ausgang manuell prüfen.");
         }
         active = false; phase = Phase.STOPPED;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs.edit().putBoolean("active", false).commit();
         if (web != null && !rendererGone) {
             web.stopLoading();
@@ -858,6 +998,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         resumed=false;
+        if (cartReading) endCartCheck("CART_APP_LEFT_FOREGROUND","",false);
         if (active) stopRun("APP_LEFT_FOREGROUND");
         super.onPause();
     }
