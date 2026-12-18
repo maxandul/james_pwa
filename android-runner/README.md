@@ -1,4 +1,4 @@
-# James Android Runner – Coop-Praxistest 0.3.1
+# James Android Runner – Coop-Praxistest 0.3.2
 
 Eigenständiger privater Prototyp für das Galaxy Tab S8 (SM-X700, Android 16).
 Version 0.1 wurde vom Nutzer am 17.12.2026 auf dem echten Tablet bestätigt:
@@ -195,3 +195,19 @@ display:contents, Z exakte Root-Elemente ohne positive Layoutabmessungen, K exak
 Roots mit sichtbarem passendem Titel. Alle Werte 0–99; keine Rohtexte oder
 Kontoinhalte. Die Kriterien für Warenkorbklicks sind unverändert streng.
 Die Diagnose ist auch für normale lokale und dynamische Testaufträge aktiv.
+
+## 0.3.2: Produktbereich mit display:contents
+
+Der Tablet-Befund vom 18.12.2026 (SKU 3032108 nach manuellem Öffnen der
+Produktseite und Diagnose) zeigt R=1,E=1,V=0,I=1,J=0,B=1,H=1,A=0,D=1,Z=1,K=1.
+Der exakte Produktcontainer ist vorhanden und enthält den sichtbaren
+Produkttitel. Er nutzt CSS display:contents und erzeugt deshalb selbst keine
+Layoutbox. Der bisherige Sichtbarkeitstest hat ihn fälschlicherweise verworfen.
+Die eng begrenzte Ausnahme gilt ausschliesslich für einen exakt zur SKU
+gehörenden Produktbereich mit display:contents und sichtbarem exaktem Titel.
+Mehrdeutige Container, falsche Titel, falsche Packungen und nicht sichtbare,
+nicht eindeutig zugeordnete oder deaktivierte Bedienelemente stoppen weiterhin.
+Die Regeln zum Lesen, Klicken, Verifizieren und erneuten Laden bleiben gleich.
+Der frühere Fehlerseiten-Befund (alle Diagnosewerte null) ist damit nicht als
+behoben nachgewiesen. Zuerst den Nur-Lese-Test auf dem Tablet wiederholen,
+danach einen normalen James-Auftrag ausführen und den echten Warenkorb prüfen.
