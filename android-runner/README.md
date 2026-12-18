@@ -295,3 +295,27 @@ Keine echten URLs, DOM-Texte, Kontodaten oder sonstigen Warenkorbinhalte
 werden exportiert. Produktseiten-Klickadapter, API und Zielmengenlogik
 bleiben unverändert. Update ohne Deinstallation; anschliessend
 denselben Warenkorb mit «Warenkorb prüfen» erneut rein lesend testen.
+
+## 0.4.2: tatsächliches Coop-Titelformat und Mengenanzeige
+
+Tablet-Test 18.12.2026 mit 0.4.1:
+CART_ITEM_NAME_UNKNOWN [M=1,R=1,L=0,T=0,Q=0,I=1,J=2,H=1,U=2,N=0,P=0,W=0,F=0].
+Die expliziten Produkt-IDs identifizierten die Zeile eindeutig. Der sichtbare
+Titel lautet «Barilla Spaghetti No. 5 (500g)», die Menge ist als kompakter
+Minus-/Zahl-/Plus-Stepper dargestellt. 0.4.2 akzeptiert deshalb zusätzlich
+den vollständigen exakten Produktnamen mit einer einzigen angehängten,
+geklammerten, exakt passenden Packungsgrösse (mit oder ohne Leerzeichen
+zwischen Menge und Einheit). Eine falsche Packung im Titel wird auch dann
+nicht akzeptiert, wenn andere Texte die erwartete Packung enthalten.
+Die eindeutige Artikelnummer bleibt zwingend.
+
+Die Nur-Lese-Prüfung kann alternativ zu einem explizit beschrifteten
+Mengenfeld ein einziges numerisches Feld innerhalb eines kompakten,
+eindeutigen Minus-/Plus-Steppers der exakt identifizierten Zeile lesen.
+Fehlende, mehrdeutige, unsichtbare oder nicht semantisch passende
+Bedienelemente stoppen; keine Auswertung blosser Zeilenposition,
+Gesamtpreis oder sonstiger Zahlen. Kein Klick, auch nicht auf den Stepper.
+S in der Diagnose zählt die erkannten Steppers. Die konkrete
+Stepper-DOM-Struktur bleibt bis zur Tablet-Abnahme eine Testhypothese.
+
+Update ohne Deinstallation; denselben Warenkorb erneut prüfen.
