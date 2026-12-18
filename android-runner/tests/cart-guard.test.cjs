@@ -291,3 +291,13 @@ test('display:contents is not a bypass for hidden, wrong or ambiguous product id
     assert.equal(e.totalClicks(),0);
   }
 });
+
+test('expanded per-product bound is accepted without weakening the single-click guard',()=>{
+  const e=environment({quantity:7});
+  assert.deepEqual(e.call('read',{...product,target:8}),{ok:true,code:'READ_CART_INPUT',quantity:7});
+  assert.equal(e.totalClicks(),0);
+  assert.equal(e.call('click',{...product,target:8,before:7}).code,'CLICK_DISPATCHED');
+  assert.equal(e.totalClicks(),1);
+  assert.equal(e.call('click',{...product,target:9,before:7}).code,'INVALID_JOB');
+  assert.equal(e.totalClicks(),1);
+});
