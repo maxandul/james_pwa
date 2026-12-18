@@ -1,0 +1,88 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const js=fs.readFileSync(path.join(__dirname,'../app/src/main/assets/cart-page-guard.js'),'utf8');
+const product={sku:'3032108',name:'Barilla Spaghetti No. 5',pack:'500 g',quantity:3};
+const other={sku:'3033241',name:'Barilla Spaghetti No. 5',pack:'1 kg',quantity:1};
+function fixture(options={}) {
+  const {url='https://www.coop.ch/de/cart',targets=[product],quantity=3,wrongTitle=false,wrongPack=false,
+    wrongSku=false,unmarked=false,missingRow=false,duplicate=false,outside=false,hidden=false,
+    unknownLabel=false,extraQuantity=false,wrongId=false,dialog=false,login=false,unrelated=true,
+    conflict=false,notReady=false,noHeading=false}=options;
+  function node(tag,innerText='',attrs={}) {
+    return {tagName:tag.toUpperCase(),nodeType:1,innerText,attrs,isConnected:true,style:{},children:[],parentElement:null,
+      getAttribute(k){return Object.hasOwn(this.attrs,k)?this.attrs[k]:null},
+      getBoundingClientRect(){return {width:100,height:20,left:1,top:1}},
+      contains(n){return this===n||this.children.some(c=>c.contains(n))},
+      append(n){this.children.push(n);n.parentElement=this;return n},
+      click(){throw Error('MUTATION')},scrollIntoView(){throw Error('MUTATION')},
+      querySelectorAll(selector){
+        const list=this.children.flatMap(c=>[c,...c.querySelectorAll('*')]);if(selector==='*')return list;
+        return list.filter(n=>selector.split(',').some(raw=>{
+          const t=raw.trim(),tag=t.match(/^[a-z][a-z0-9-]*/i);
+          if(tag&&n.tagName.toLowerCase()!==tag[0].toLowerCase())return false;
+          for(const m of t.matchAll(/\[([^=\]]+)(?:="([^"]*)")?\]/g))
+            if(n.getAttribute(m[1])===null||(m[2]!==undefined&&n.getAttribute(m[1])!==m[2]))return false;
+          return true;
+        }));
+      }
+    };
+  }
+  const body=node('body');
+  body.append(node('a','Warenkorb',{'data-testauto':'basket',href:login?'/de/login/popup':'/de/cart'}));
+  if(dialog)body.append(node('div','Dialog',{role:'dialog'}));
+  const main=body.append(node('main'));
+  if(!noHeading)main.append(node('h1','Warenkorb'));
+  const row=(p,q,opts={})=>{
+    const e=main.append(node('div','',opts.unmarked?{}:{'data-cart-item':'','data-productid':opts.wrongId?'9999999':p.sku}));
+    const sku=opts.wrongSku?'9999999':p.sku;
+    e.append(node('a',opts.wrongTitle?'Falscher Artikel':p.name,{href:'/de/p/'+sku}));
+    e.append(node('span',opts.wrongPack?'900 g':p.pack));
+    const f=e.append(node('input','',{type:'number',...(opts.unknownLabel?{}:{'aria-label':'Anzahl im Warenkorb'}),...(opts.conflict?{'aria-valuenow':'99'}:{})}));
+    f.value=String(q);
+    if(opts.extraQuantity){const f2=e.append(node('input','',{type:'number'}));f2.value='1';}
+    e.hidden=!!opts.hidden;
+    return e;
+  };
+  if(!missingRow)row(product,quantity,{wrongTitle,wrongPack,wrongSku,unmarked,hidden,unknownLabel,extraQuantity,wrongId,conflict});
+  if(duplicate)row(product,quantity);
+  if(outside)main.append(node('a',product.name,{href:'/de/p/'+product.sku}));
+  if(targets.some(t=>t.sku===other.sku))row(other,1);
+  if(unrelated)row({sku:'9999998',name:'Anderer Artikel',pack:'200 g'},7);
+  const document={readyState:notReady?'loading':'complete',querySelectorAll:s=>body.querySelectorAll(s),getElementById:()=>null};
+  const context=vm.createContext({URL,document,location:{href:url},getComputedStyle:e=>({display:'block',visibility:'visible',opacity:'1',...e.style})});
+  return JSON.parse(JSON.stringify(vm.runInContext(js+'('+JSON.stringify(targets)+')',context)));
+}
+test('separate cart page reads exact target rows and ignores unrelated cart contents',()=>{
+  const r=fixture({targets:[product,other]});
+  assert.equal(r.code,'CART_MATCH');
+  assert.equal(r.ok,true);
+  assert.deepEqual(r.quantities,[{sku:product.sku,quantity:3},{sku:other.sku,quantity:1}]);
+  assert.equal(JSON.stringify(r).includes('9999998'),false);
+  assert.equal(fixture({quantity:2}).code,'CART_MISMATCH');
+});
+test('no false verification from unsupported page, missing identity, ambiguity, conflict or hidden rows',()=>{
+  for(const [options,code] of [
+    [{url:'https://www.coop.ch/de/checkout'},'CART_URL_NOT_SUPPORTED'],
+    [{url:'https://www.coop.ch.evil.example/de/cart'},'CART_URL_NOT_SUPPORTED'],
+    [{url:'https://www.coop.ch/de/cart?x=1'},'CART_URL_NOT_SUPPORTED'],
+    [{login:true},'CART_ACCOUNT_UNVERIFIED'],[{dialog:true},'CART_DIALOG_VISIBLE'],
+    [{noHeading:true},'CART_SCOPE_UNKNOWN'],[{notReady:true},'CART_PAGE_NOT_READY'],
+    [{unmarked:true},'CART_ITEM_SCOPE_UNKNOWN'],[{missingRow:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{duplicate:true},'CART_ITEM_SCOPE_UNKNOWN'],[{outside:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{hidden:true},'CART_ITEM_SCOPE_UNKNOWN'],[{wrongSku:true},'CART_ITEM_SCOPE_UNKNOWN'],
+    [{wrongId:true},'CART_ITEM_ID_CONFLICT'],[{wrongTitle:true},'CART_ITEM_NAME_UNKNOWN'],
+    [{wrongPack:true},'CART_ITEM_PACK_UNKNOWN'],[{unknownLabel:true},'CART_QUANTITY_LABEL_UNKNOWN'],
+    [{extraQuantity:true},'CART_QUANTITY_UNKNOWN'],[{conflict:true},'CART_QUANTITY_CONFLICT']
+  ]){
+    const r=fixture(options);assert.equal(r.ok,false,JSON.stringify(options));assert.equal(r.code,code,JSON.stringify(options));
+    assert.equal(Object.hasOwn(r,'quantities'),false);
+  }
+});
+test('bounded targets and numbers only; no unknown product or malformed target accepted',()=>{
+  assert.equal(fixture({targets:[product,product]}).code,'CART_TARGETS_INVALID');
+  assert.equal(fixture({targets:[{...product,quantity:9}]}).code,'CART_TARGETS_INVALID');
+  assert.match(fixture({missingRow:true}).diagnostic,/^M=\d{1,2},R=\d{1,2},L=\d{1,2},T=\d{1,2},Q=\d{1,2}$/);
+});
