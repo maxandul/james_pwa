@@ -4,7 +4,7 @@
   const fail = code => ({ok:false, code});
   const success = (code, quantity) => ({ok:true, code, quantity});
   try {
-    if (!/^\d{7}$/.test(p.sku) || !Number.isInteger(p.target) || p.target < 1 || p.target > 6)
+    if (!/^\d{7}$/.test(p.sku) || !Number.isInteger(p.target) || p.target < 1 || p.target > 8)
       return fail('INVALID_JOB');
     const u = new URL(location.href);
     if (u.protocol !== 'https:' || !['coop.ch', 'www.coop.ch'].includes(u.hostname)
