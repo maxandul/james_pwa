@@ -101,14 +101,15 @@ def create_plan(household_id, source_id, review, data):
     return plan
 
 
-def coop_preview(plan):
+def coop_preview(plan, *, max_lines=3):
     """Read-only exact targets, never a cart mutation or claim of live stock."""
     from .models import ShopOffer
     problems, targets = [], []
     if plan.state != 'draft' or not plan.source.active or plan.source.shop_key != 'coop':
         problems.append('Die Vorschau benötigt ein offenes Vorhaben beim verbundenen Coop-Einkaufsort.')
-    if not 1 <= len(plan.lines) <= 3:
-        problems.append('Für den ersten Test bitte ein Vorhaben mit höchstens drei Positionen erstellen.')
+    if not 1 <= len(plan.lines) <= max_lines:
+        problems.append('Für den ersten Test bitte ein Vorhaben mit höchstens drei Positionen erstellen.'
+                        if max_lines == 3 else f'Bitte ein Vorhaben mit höchstens {max_lines} Positionen erstellen.')
     seen = set()
     for line in plan.lines:
         reasons = []
